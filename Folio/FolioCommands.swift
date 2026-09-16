@@ -51,7 +51,7 @@ struct FolioCommands: Commands {
                 .disabled(workspace.selectedImageIDs.isEmpty)
         }
 
-        CommandMenu("View") {
+        CommandGroup(after: .toolbar) {
             Button("Gallery") { workspace.viewMode = .gallery }
             Button("List") { workspace.viewMode = .list }
             Button("Columns") { workspace.viewMode = .columns }
