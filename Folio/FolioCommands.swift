@@ -65,7 +65,7 @@ struct FolioCommands: Commands {
                 .disabled(workspace.viewingImageID == nil)
         }
 
-        CommandGroup(after: .find) {
+        CommandMenu("Search") {
             Button("Search Images") { workspace.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
         }
