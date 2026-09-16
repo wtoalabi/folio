@@ -158,14 +158,56 @@ struct ColumnBrowserView: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
-                ForEach(workspace.columnPaths(), id: \.self) { path in
-                    FolderColumn(path: path)
+                if workspace.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ForEach(workspace.columnPaths(), id: \.self) { path in
+                        FolderColumn(path: path)
+                        Divider()
+                    }
+                } else {
+                    SearchResultsColumn()
                     Divider()
                 }
                 ImagePreviewColumn()
             }
             .frame(maxHeight: .infinity)
         }
+    }
+}
+
+/// Shows filename search matches in column mode, including workspace-wide matches.
+private struct SearchResultsColumn: View {
+    @EnvironmentObject private var workspace: WorkspaceModel
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(workspace.visibleImages) { asset in
+                    HStack(spacing: 8) {
+                        ImageThumbnail(asset: asset, size: 28)
+                            .frame(width: 28, height: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(asset.filename).lineLimit(1)
+                            if workspace.searchScope == .entireWorkspace {
+                                Text(asset.parentPath).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(5)
+                    .background(workspace.selectedImageIDs.contains(asset.id) ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { workspace.open(asset) }
+                    .onTapGesture {
+                        let flags = NSEvent.modifierFlags
+                        workspace.select(asset, extends: flags.contains(.command), ranges: flags.contains(.shift))
+                    }
+                    .onDrag { NSItemProvider(object: asset.url as NSURL) }
+                    .contextMenu { ImageContextMenu(asset: asset) }
+                }
+            }
+            .padding(8)
+        }
+        .frame(width: 290)
     }
 }
 

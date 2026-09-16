@@ -22,8 +22,10 @@ struct FolioCommands: Commands {
                 .disabled(!workspace.canGoForward)
             Divider()
             Button("Previous Image") { workspace.stepImage(by: -1) }
+                .keyboardShortcut(.leftArrow, modifiers: [])
                 .disabled(workspace.viewingImageID == nil)
             Button("Next Image") { workspace.stepImage(by: 1) }
+                .keyboardShortcut(.rightArrow, modifiers: [])
                 .disabled(workspace.viewingImageID == nil)
         }
 

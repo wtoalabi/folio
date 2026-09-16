@@ -29,9 +29,12 @@ actor ImageScanner {
         var images: [ImageAsset] = []
         var directories: [FolderDirectory] = []
         var unreadable: [String] = []
+        var seenImages: Set<String> = []
+        var seenDirectories: Set<String> = []
         let manager = FileManager.default
 
-        for root in roots where root.permissionAvailable {
+        // Parent roots are scanned first so a nested root does not duplicate IDs.
+        for root in roots.sorted(by: { $0.path.count < $1.path.count }) where root.permissionAvailable {
             if Task.isCancelled { break }
             guard manager.isReadableFile(atPath: root.path),
                   let enumerator = manager.enumerator(
@@ -47,21 +50,26 @@ actor ImageScanner {
                 continue
             }
 
-            directories.append(FolderDirectory(rootID: root.id, url: root.url, parentPath: nil))
+            if seenDirectories.insert(root.path).inserted {
+                directories.append(FolderDirectory(rootID: root.id, url: root.url, parentPath: nil))
+            }
             for case let url as URL in enumerator {
                 if Task.isCancelled { break }
                 guard let values = try? url.resourceValues(forKeys: resourceKeys) else { continue }
                 if values.isDirectory == true {
-                    directories.append(FolderDirectory(
-                        rootID: root.id,
-                        url: url,
-                        parentPath: url.deletingLastPathComponent().standardizedFileURL.path
-                    ))
+                    if seenDirectories.insert(url.standardizedFileURL.path).inserted {
+                        directories.append(FolderDirectory(
+                            rootID: root.id,
+                            url: url,
+                            parentPath: url.deletingLastPathComponent().standardizedFileURL.path
+                        ))
+                    }
                     continue
                 }
                 guard values.isRegularFile == true, SupportedImageType.contains(url) else { continue }
                 let parent = url.deletingLastPathComponent().standardizedFileURL.path
                 guard recursively || parent == root.path || parent == focusedPath else { continue }
+                guard seenImages.insert(url.standardizedFileURL.path).inserted else { continue }
                 let dimensions = Self.dimensions(for: url)
                 images.append(ImageAsset(
                     rootID: root.id,
