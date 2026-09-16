@@ -14,6 +14,11 @@ struct ImageViewerView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
+                Button(action: returnToFolderBrowser) {
+                    Label("Folders", systemImage: "chevron.left")
+                }
+                .help("Return to Folders")
+                Divider().frame(height: 20)
                 Button { workspace.stepImage(by: -1) } label: { Image(systemName: "chevron.left") }
                     .help("Previous Image")
                 Button { workspace.stepImage(by: 1) } label: { Image(systemName: "chevron.right") }
@@ -33,8 +38,7 @@ struct ImageViewerView: View {
                     .lineLimit(1)
                 Spacer()
                 Button {
-                    workspace.viewingImageID = nil
-                    dismissWindow(id: "image-gallery")
+                    returnToFolderBrowser()
                 } label: { Image(systemName: "xmark") }
                     .help("Close Viewer")
             }
@@ -142,8 +146,22 @@ struct ImageViewerView: View {
             }
         }
         .onExitCommand {
-            workspace.viewingImageID = nil
-            dismissWindow(id: "image-gallery")
+            returnToFolderBrowser()
+        }
+    }
+
+    /// Closes the standalone image gallery and brings Folio's folder browser window forward.
+    /// Clearing the viewed image keeps the gallery scene state in sync before the window is
+    /// dismissed, while the next main-queue turn gives SwiftUI time to finish the dismissal.
+    private func returnToFolderBrowser() {
+        workspace.viewingImageID = nil
+        dismissWindow(id: "image-gallery")
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            let workspaceWindow = NSApp.windows.first { window in
+                window.isVisible && window.identifier?.rawValue != "image-gallery"
+            }
+            workspaceWindow?.makeKeyAndOrderFront(nil)
         }
     }
 
