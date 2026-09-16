@@ -5,8 +5,11 @@ import WebKit
 /// Displays one image with independent image navigation, zoom, and metadata.
 struct ImageViewerView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
+    @Environment(\.dismissWindow) private var dismissWindow
     @State private var loadedImage: NSImage?
     @State private var loadingFailed = false
+    @State private var filmstripThumbnailSize = 88.0
+    @State private var showsFilmstrip = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,7 +32,10 @@ struct ImageViewerView: View {
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()
-                Button { workspace.viewingImageID = nil } label: { Image(systemName: "xmark") }
+                Button {
+                    workspace.viewingImageID = nil
+                    dismissWindow(id: "image-gallery")
+                } label: { Image(systemName: "xmark") }
                     .help("Close Viewer")
             }
             .buttonStyle(.borderless)
@@ -78,8 +84,56 @@ struct ImageViewerView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
                 .frame(height: 30)
+                if showsFilmstrip {
+                    Divider()
+                    VStack(spacing: 8) {
+                        HStack(spacing: 10) {
+                            Label("Gallery", systemImage: "rectangle.grid.1x2")
+                                .font(.caption.weight(.semibold))
+                            Text("\(workspace.visibleImages.count) images")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("Thumbnail Size")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Slider(value: $filmstripThumbnailSize, in: 56...180)
+                                .frame(width: 140)
+                                .help("Resize Gallery Thumbnails")
+                            Button {
+                                showsFilmstrip = false
+                            } label: {
+                                Image(systemName: "rectangle.bottomhalf.inset.filled")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Hide Gallery")
+                        }
+                        ScrollView(.horizontal) {
+                            LazyHStack(spacing: 10) {
+                                ForEach(workspace.visibleImages) { galleryAsset in
+                                    GalleryThumbnail(
+                                        asset: galleryAsset,
+                                        size: filmstripThumbnailSize,
+                                        isSelected: galleryAsset.id == asset.id
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                        }
+                        .frame(height: filmstripThumbnailSize + 30)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                } else {
+                    Button("Show Gallery") {
+                        showsFilmstrip = true
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.bottom, 8)
+                }
             }
         }
+        .frame(minWidth: 720, idealWidth: 1_050, minHeight: 520, idealHeight: 780)
         .onMoveCommand { direction in
             switch direction {
             case .left: workspace.stepImage(by: -1)
@@ -87,7 +141,10 @@ struct ImageViewerView: View {
             default: break
             }
         }
-        .onExitCommand { workspace.viewingImageID = nil }
+        .onExitCommand {
+            workspace.viewingImageID = nil
+            dismissWindow(id: "image-gallery")
+        }
     }
 
     /// Places a full-resolution still image inside a scrollable, pannable canvas.
@@ -117,6 +174,35 @@ struct ImageViewerView: View {
     /// - Returns: Whether the format should use the web preview.
     private func usesWebKit(_ asset: ImageAsset) -> Bool {
         ["GIF", "WEBP", "SVG", "APNG"].contains(asset.fileType)
+    }
+}
+
+/// Selects an image from the opened gallery's resizable filmstrip.
+private struct GalleryThumbnail: View {
+    @EnvironmentObject private var workspace: WorkspaceModel
+    let asset: ImageAsset
+    let size: Double
+    let isSelected: Bool
+
+    var body: some View {
+        Button {
+            workspace.open(asset)
+        } label: {
+            VStack(spacing: 5) {
+                ImageThumbnail(asset: asset, size: size)
+                    .frame(width: size, height: size)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                Text(asset.filename)
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .frame(width: size + 12)
+            }
+            .padding(4)
+            .background(isSelected ? Color.accentColor.opacity(0.24) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .help(asset.filename)
     }
 }
 

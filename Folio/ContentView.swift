@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     @EnvironmentObject private var preferences: FolioPreferences
+    @Environment(\.openWindow) private var openWindow
     @FocusState private var searchHasFocus: Bool
     @State private var proposedFilename = ""
 
@@ -135,14 +136,6 @@ struct ContentView: View {
         } message: {
             Text("You can restore the images from the macOS Trash.")
         }
-        .sheet(isPresented: Binding(
-            get: { workspace.viewingImageID != nil },
-            set: { if !$0 { workspace.viewingImageID = nil } }
-        )) {
-            ImageViewerView()
-                .environmentObject(workspace)
-                .frame(minWidth: 720, minHeight: 500)
-        }
         .quickLookPreview($workspace.quickLookURL)
         .onAppear {
             workspace.viewMode = preferences.defaultViewMode
@@ -161,6 +154,11 @@ struct ContentView: View {
         }
         .onChange(of: workspace.searchFocusRequest) { _, _ in
             searchHasFocus = true
+        }
+        .onChange(of: workspace.viewingImageID) { _, imageID in
+            if imageID != nil {
+                openWindow(id: "image-gallery")
+            }
         }
     }
 
