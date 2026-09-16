@@ -37,16 +37,17 @@ struct ImageViewerView: View {
             Divider()
             if let asset = workspace.viewingAsset {
                 Group {
-                    if usesWebKit(asset) {
+                    if loadingFailed {
+                        ContentUnavailableView("Could Not Open Image", systemImage: "exclamationmark.triangle", description: Text("The file may be corrupt or its format is unavailable on this Mac."))
+                    } else if usesWebKit(asset) {
                         WebImagePreview(
                             asset: asset,
                             fitsWindow: workspace.viewerFitsWindow,
-                            zoom: workspace.viewerZoom
+                            zoom: workspace.viewerZoom,
+                            loadingFailed: $loadingFailed
                         )
                     } else if let loadedImage {
                         zoomableBitmap(loadedImage, asset: asset)
-                    } else if loadingFailed {
-                        ContentUnavailableView("Could Not Open Image", systemImage: "exclamationmark.triangle", description: Text("The file may be corrupt or its format is unavailable on this Mac."))
                     } else {
                         ProgressView("Opening image…")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -124,6 +125,7 @@ private struct WebImagePreview: NSViewRepresentable {
     let asset: ImageAsset
     let fitsWindow: Bool
     let zoom: Double
+    @Binding var loadingFailed: Bool
 
     /// Creates a browser without script access or remote navigation.
     /// - Parameter context: SwiftUI representation context.
@@ -131,6 +133,7 @@ private struct WebImagePreview: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.setURLSchemeHandler(context.coordinator.handler, forURLScheme: "folio-image")
         let view = WKWebView(frame: .zero, configuration: configuration)
         return view
     }
@@ -143,9 +146,9 @@ private struct WebImagePreview: NSViewRepresentable {
         let key = "\(asset.id)|\(fitsWindow)|\(zoom)"
         guard context.coordinator.lastKey != key else { return }
         context.coordinator.lastKey = key
-        let filename = (asset.url.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
+        context.coordinator.handler.sourceURL = asset.url
+        let failureBinding = $loadingFailed
+        context.coordinator.handler.onFailure = { failureBinding.wrappedValue = true }
         let sizeRule: String
         if fitsWindow {
             sizeRule = "max-width:100vw;max-height:100vh;width:auto;height:auto;"
@@ -159,9 +162,9 @@ private struct WebImagePreview: NSViewRepresentable {
         <style>html,body{margin:0;width:100%;height:100%;background:#202020;overflow:auto;}
         body{display:flex;align-items:center;justify-content:center;}
         img{display:block;object-fit:contain;\(sizeRule)}</style></head>
-        <body><img src="\(filename)" alt="Image preview"></body></html>
+        <body><img src="folio-image://preview/current" alt="Image preview"></body></html>
         """
-        view.loadHTMLString(html, baseURL: asset.url.deletingLastPathComponent())
+        view.loadHTMLString(html, baseURL: URL(string: "folio-image://preview/"))
     }
 
     /// Stores the last file and zoom state to avoid unnecessary animation restarts.
@@ -171,7 +174,96 @@ private struct WebImagePreview: NSViewRepresentable {
     }
 
     /// Tracks changes that require WebKit to reload its local image document.
+    @MainActor
     final class Coordinator {
         var lastKey = ""
+        let handler = LocalImageSchemeHandler()
+    }
+}
+
+/// Serves only the selected local file to WebKit without granting its process folder access.
+@MainActor
+private final class LocalImageSchemeHandler: NSObject, WKURLSchemeHandler {
+    var sourceURL: URL?
+    var onFailure: (() -> Void)?
+    private var pendingTasks: [ObjectIdentifier: Bool] = [:]
+
+    /// Reads the authorized image off the UI thread and replies with its image MIME type.
+    /// - Parameters:
+    ///   - webView: Browser requesting a local image resource.
+    ///   - urlSchemeTask: WebKit request to fulfill or fail.
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        guard let sourceURL, let requestURL = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(CocoaError(.fileNoSuchFile))
+            onFailure?()
+            return
+        }
+        let identity = ObjectIdentifier(urlSchemeTask)
+        pendingTasks[identity] = false
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let result = Result { try Data(contentsOf: sourceURL, options: .mappedIfSafe) }
+            await self?.complete(
+                result,
+                identity: identity,
+                sourceURL: sourceURL,
+                requestURL: requestURL,
+                task: urlSchemeTask
+            )
+        }
+    }
+
+    /// Marks a cancelled WebKit request so the background read cannot reply to it.
+    /// - Parameters:
+    ///   - webView: Browser cancelling a previous load.
+    ///   - urlSchemeTask: Request WebKit no longer needs.
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        let identity = ObjectIdentifier(urlSchemeTask)
+        if pendingTasks[identity] != nil { pendingTasks[identity] = true }
+    }
+
+    /// Replies to a still-active WebKit request after background file reading ends.
+    /// - Parameters:
+    ///   - result: File contents or a read error.
+    ///   - identity: Identity used to recognize cancelled requests.
+    ///   - sourceURL: File selected when the request began.
+    ///   - requestURL: Custom WebKit resource URL.
+    ///   - task: Request waiting for bytes or an error.
+    private func complete(
+        _ result: Result<Data, Error>,
+        identity: ObjectIdentifier,
+        sourceURL: URL,
+        requestURL: URL,
+        task: any WKURLSchemeTask
+    ) {
+        guard pendingTasks.removeValue(forKey: identity) == false,
+              self.sourceURL == sourceURL else { return }
+        switch result {
+        case .success(let data):
+            let response = URLResponse(
+                url: requestURL,
+                mimeType: Self.mimeType(for: sourceURL),
+                expectedContentLength: data.count,
+                textEncodingName: nil
+            )
+            task.didReceive(response)
+            task.didReceive(data)
+            task.didFinish()
+        case .failure(let error):
+            task.didFailWithError(error)
+            onFailure?()
+        }
+    }
+
+    /// Maps the animated or vector extension to the content type WebKit expects.
+    /// - Parameter url: Selected local image URL.
+    /// - Returns: MIME type for the custom scheme response.
+    private static func mimeType(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "gif": return "image/gif"
+        case "webp": return "image/webp"
+        case "svg": return "image/svg+xml"
+        case "apng": return "image/apng"
+        default: return "application/octet-stream"
+        }
     }
 }
