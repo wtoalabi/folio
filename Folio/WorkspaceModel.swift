@@ -489,6 +489,7 @@ final class WorkspaceModel: ObservableObject {
     /// - Parameter path: New current directory path.
     private func selectFolder(_ path: String) {
         selectedFolderPath = path
+        viewingImageID = nil
         selectedImageIDs.removeAll()
         selectionAnchorID = nil
         if remembersLastFolder { UserDefaults.standard.set(path, forKey: "folio.lastFolderPath") }

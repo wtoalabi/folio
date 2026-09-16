@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     @EnvironmentObject private var preferences: FolioPreferences
-    @Environment(\.openWindow) private var openWindow
     @FocusState private var searchHasFocus: Bool
     @State private var proposedFilename = ""
 
@@ -57,61 +56,63 @@ struct ContentView: View {
                 footer
             }
             .toolbar {
-                ToolbarItemGroup {
-                    Button { workspace.goBack() } label: { Image(systemName: "chevron.left") }
-                        .disabled(!workspace.canGoBack)
-                        .help("Back")
-                    Button { workspace.goForward() } label: { Image(systemName: "chevron.right") }
-                        .disabled(!workspace.canGoForward)
-                        .help("Forward")
-                    Button {
-                        Task { await workspace.promptToAddFolders() }
-                    } label: { Image(systemName: "folder.badge.plus") }
-                    .help("Add Folder")
-                }
-                ToolbarItemGroup {
-                    Picker("View", selection: $workspace.viewMode) {
-                        ForEach(FolioViewMode.allCases) { mode in
-                            Image(systemName: mode.symbol).tag(mode).help(mode.title)
-                        }
+                if workspace.viewingImageID == nil {
+                    ToolbarItemGroup {
+                        Button { workspace.goBack() } label: { Image(systemName: "chevron.left") }
+                            .disabled(!workspace.canGoBack)
+                            .help("Back")
+                        Button { workspace.goForward() } label: { Image(systemName: "chevron.right") }
+                            .disabled(!workspace.canGoForward)
+                            .help("Forward")
+                        Button {
+                            Task { await workspace.promptToAddFolders() }
+                        } label: { Image(systemName: "folder.badge.plus") }
+                        .help("Add Folder")
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 150)
-
-                    Menu {
-                        ForEach(ImageSortField.allCases) { field in
-                            Button(field.title) {
-                                if workspace.sortField == field {
-                                    workspace.sortsAscending.toggle()
-                                } else {
-                                    workspace.sortField = field
-                                    workspace.sortsAscending = true
-                                }
+                    ToolbarItemGroup {
+                        Picker("View", selection: $workspace.viewMode) {
+                            ForEach(FolioViewMode.allCases) { mode in
+                                Image(systemName: mode.symbol).tag(mode).help(mode.title)
                             }
                         }
-                    } label: {
-                        Label("Sort", systemImage: "arrow.up.arrow.down")
-                    }
-                    .help("Sort Images")
-                }
-                ToolbarItemGroup {
-                    if workspace.viewMode == .gallery {
-                        Slider(value: $preferences.thumbnailSize, in: 100...300)
-                            .frame(width: 110)
-                            .help("Thumbnail Size")
-                    }
-                    TextField("Search", text: $workspace.searchText)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($searchHasFocus)
-                        .frame(width: 190)
-                    Picker("Scope", selection: $workspace.searchScope) {
-                        ForEach(SearchScope.allCases) { scope in
-                            Text(scope.title).tag(scope)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 150)
+
+                        Menu {
+                            ForEach(ImageSortField.allCases) { field in
+                                Button(field.title) {
+                                    if workspace.sortField == field {
+                                        workspace.sortsAscending.toggle()
+                                    } else {
+                                        workspace.sortField = field
+                                        workspace.sortsAscending = true
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Sort", systemImage: "arrow.up.arrow.down")
                         }
+                        .help("Sort Images")
                     }
-                    .labelsHidden()
-                    .frame(width: 145)
+                    ToolbarItemGroup {
+                        if workspace.viewMode == .gallery {
+                            Slider(value: $preferences.thumbnailSize, in: 100...300)
+                                .frame(width: 110)
+                                .help("Thumbnail Size")
+                        }
+                        TextField("Search", text: $workspace.searchText)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($searchHasFocus)
+                            .frame(width: 190)
+                        Picker("Scope", selection: $workspace.searchScope) {
+                            ForEach(SearchScope.allCases) { scope in
+                                Text(scope.title).tag(scope)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 145)
+                    }
                 }
             }
         }
@@ -155,16 +156,13 @@ struct ContentView: View {
         .onChange(of: workspace.searchFocusRequest) { _, _ in
             searchHasFocus = true
         }
-        .onChange(of: workspace.viewingImageID) { _, imageID in
-            if imageID != nil {
-                openWindow(id: "image-gallery")
-            }
-        }
     }
 
     @ViewBuilder
     private var browser: some View {
-        if workspace.folders.isEmpty {
+        if workspace.viewingImageID != nil {
+            ImageViewerView()
+        } else if workspace.folders.isEmpty {
             ContentUnavailableView {
                 Label("No Folders Yet", systemImage: "photo.on.rectangle.angled")
             } description: {

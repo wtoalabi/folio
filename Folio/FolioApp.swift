@@ -20,15 +20,6 @@ struct FolioApp: App {
             FolioCommands(workspace: workspace, preferences: preferences)
         }
 
-        Window("Image Gallery", id: "image-gallery") {
-            ImageViewerView()
-                .environmentObject(preferences)
-                .environmentObject(workspace)
-                .frame(minWidth: 720, minHeight: 520)
-        }
-        .defaultSize(width: 1_050, height: 780)
-        .windowResizability(.contentMinSize)
-
         Settings {
             SettingsView()
                 .environmentObject(preferences)

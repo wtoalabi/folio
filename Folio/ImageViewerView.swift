@@ -5,7 +5,6 @@ import WebKit
 /// Displays one image with independent image navigation, zoom, and metadata.
 struct ImageViewerView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
-    @Environment(\.dismissWindow) private var dismissWindow
     @State private var loadedImage: NSImage?
     @State private var loadingFailed = false
     @State private var filmstripThumbnailSize = 88.0
@@ -17,6 +16,8 @@ struct ImageViewerView: View {
                 Button(action: returnToFolderBrowser) {
                     Label("Folders", systemImage: "chevron.left")
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .help("Return to Folders")
                 Divider().frame(height: 20)
                 Button { workspace.stepImage(by: -1) } label: { Image(systemName: "chevron.left") }
@@ -151,18 +152,10 @@ struct ImageViewerView: View {
     }
 
     /// Closes the standalone image gallery and brings Folio's folder browser window forward.
-    /// Clearing the viewed image keeps the gallery scene state in sync before the window is
-    /// dismissed, while the next main-queue turn gives SwiftUI time to finish the dismissal.
+    /// Clearing the viewed image switches the main detail pane back to the folder browser while
+    /// preserving the current folder and image selection in the workspace.
     private func returnToFolderBrowser() {
         workspace.viewingImageID = nil
-        dismissWindow(id: "image-gallery")
-        DispatchQueue.main.async {
-            NSApp.activate(ignoringOtherApps: true)
-            let workspaceWindow = NSApp.windows.first { window in
-                window.isVisible && window.identifier?.rawValue != "image-gallery"
-            }
-            workspaceWindow?.makeKeyAndOrderFront(nil)
-        }
     }
 
     /// Places a full-resolution still image inside a scrollable, pannable canvas.
