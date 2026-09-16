@@ -14,6 +14,9 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var selectedFolderPath: String?
     @Published var selectedImageIDs: Set<String> = []
     @Published var viewingImageID: String?
+    @Published var quickLookURL: URL?
+    @Published var viewerFitsWindow = true
+    @Published var viewerZoom = 1.0
     @Published var viewMode: FolioViewMode = .gallery
     @Published var searchText = "" { didSet { rebuildVisibleImages() } }
     @Published var searchScope: SearchScope = .currentFolder { didSet { rebuildVisibleImages() } }
@@ -232,6 +235,42 @@ final class WorkspaceModel: ObservableObject {
         selectedImageIDs = [asset.id]
         selectionAnchorID = asset.id
         viewingImageID = asset.id
+        viewerFitsWindow = true
+        viewerZoom = 1
+    }
+
+    /// Presents native Quick Look for the first selected image.
+    func quickLookSelected() {
+        quickLookURL = selectedAsset?.url
+    }
+
+    /// Switches the full viewer between fitting and one screen pixel per image pixel.
+    func toggleViewerFit() {
+        viewerFitsWindow.toggle()
+        if !viewerFitsWindow { viewerZoom = 1 }
+    }
+
+    /// Fits the entire image inside the viewer without cropping.
+    func fitViewer() {
+        viewerFitsWindow = true
+    }
+
+    /// Displays the image at its unscaled pixel size.
+    func actualViewerSize() {
+        viewerFitsWindow = false
+        viewerZoom = 1
+    }
+
+    /// Increases full-viewer magnification within a practical bound.
+    func zoomViewerIn() {
+        viewerFitsWindow = false
+        viewerZoom = min(viewerZoom * 1.25, 8)
+    }
+
+    /// Decreases full-viewer magnification without reducing it to zero.
+    func zoomViewerOut() {
+        viewerFitsWindow = false
+        viewerZoom = max(viewerZoom / 1.25, 0.1)
     }
 
     /// Moves within the visible image sequence independently of folder history.
