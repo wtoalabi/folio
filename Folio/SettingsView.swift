@@ -19,7 +19,7 @@ struct SettingsView: View {
             Toggle("Scan subfolders recursively", isOn: $preferences.recursiveScanning)
             Toggle("Show filenames below thumbnails", isOn: $preferences.showsFilenames)
             Toggle("Remember last opened folder", isOn: $preferences.remembersLastFolder)
-            Toggle("Confirm before moving images to Trash", isOn: $preferences.confirmsTrash)
+            Toggle("Confirm before moving files to Trash", isOn: $preferences.confirmsTrash)
         }
         .formStyle(.grouped)
         .frame(width: 450)

@@ -21,34 +21,34 @@ struct FolioCommands: Commands {
                 .keyboardShortcut("]", modifiers: .command)
                 .disabled(!workspace.canGoForward)
             Divider()
-            Button("Previous Image") { workspace.stepImage(by: -1) }
+            Button("Previous Item") { workspace.stepGallery(by: -1) }
                 .keyboardShortcut(.leftArrow, modifiers: [])
-                .disabled(workspace.viewingImageID == nil)
-            Button("Next Image") { workspace.stepImage(by: 1) }
+                .disabled(workspace.viewingAssetID == nil)
+            Button("Next Item") { workspace.stepGallery(by: 1) }
                 .keyboardShortcut(.rightArrow, modifiers: [])
-                .disabled(workspace.viewingImageID == nil)
+                .disabled(workspace.viewingAssetID == nil)
         }
 
-        CommandMenu("Image") {
+        CommandMenu("Media") {
             Button("Quick Look") { workspace.quickLookSelected() }
-                .disabled(workspace.selectedImageIDs.isEmpty)
+                .disabled(workspace.selectedAssetIDs.isEmpty)
             Button("Rename…") { workspace.requestRename() }
                 .keyboardShortcut(.return, modifiers: [])
-                .disabled(workspace.selectedImageIDs.count != 1)
+                .disabled(workspace.selectedAssetIDs.count != 1)
             Button("Duplicate") { Task { await workspace.duplicateSelected() } }
-                .disabled(workspace.selectedImageIDs.isEmpty)
+                .disabled(workspace.selectedAssetIDs.isEmpty)
             Button("Copy To…") { Task { await workspace.promptToTransferSelected(mode: .copy) } }
-                .disabled(workspace.selectedImageIDs.isEmpty)
+                .disabled(workspace.selectedAssetIDs.isEmpty)
             Button("Move To…") { Task { await workspace.promptToTransferSelected(mode: .move) } }
-                .disabled(workspace.selectedImageIDs.isEmpty)
+                .disabled(workspace.selectedAssetIDs.isEmpty)
             Button("Move to Trash") { workspace.requestTrash(confirms: preferences.confirmsTrash) }
                 .keyboardShortcut(.delete, modifiers: [])
-                .disabled(workspace.selectedImageIDs.isEmpty)
+                .disabled(workspace.selectedAssetIDs.isEmpty)
             Divider()
             Button("Reveal in Finder") { workspace.revealSelectedInFinder() }
-                .disabled(workspace.selectedImageIDs.isEmpty)
+                .disabled(workspace.selectedAssetIDs.isEmpty)
             Button("Copy File Path") { workspace.copySelectedPath() }
-                .disabled(workspace.selectedImageIDs.isEmpty)
+                .disabled(workspace.selectedAssetIDs.isEmpty)
         }
 
         CommandGroup(after: .toolbar) {
@@ -58,17 +58,17 @@ struct FolioCommands: Commands {
             Divider()
             Button("Fit / Actual Size") { workspace.toggleViewerFit() }
                 .keyboardShortcut(" ", modifiers: [])
-                .disabled(workspace.viewingImageID == nil)
+                .disabled(workspace.viewingAsset?.kind != .image)
             Button("Zoom In") { workspace.zoomViewerIn() }
                 .keyboardShortcut("+", modifiers: .command)
-                .disabled(workspace.viewingImageID == nil)
+                .disabled(workspace.viewingAsset?.kind != .image)
             Button("Zoom Out") { workspace.zoomViewerOut() }
                 .keyboardShortcut("-", modifiers: .command)
-                .disabled(workspace.viewingImageID == nil)
+                .disabled(workspace.viewingAsset?.kind != .image)
         }
 
         CommandMenu("Search") {
-            Button("Search Images") { workspace.focusSearch() }
+            Button("Search Media") { workspace.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
         }
     }

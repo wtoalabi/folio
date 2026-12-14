@@ -56,7 +56,7 @@ struct ContentView: View {
                 footer
             }
             .toolbar {
-                if workspace.viewingImageID == nil {
+                if workspace.viewingAssetID == nil {
                     ToolbarItemGroup {
                         Button { workspace.goBack() } label: { Image(systemName: "chevron.left") }
                             .disabled(!workspace.canGoBack)
@@ -80,7 +80,7 @@ struct ContentView: View {
                         .frame(width: 150)
 
                         Menu {
-                            ForEach(ImageSortField.allCases) { field in
+                            ForEach(MediaSortField.allCases) { field in
                                 Button(field.title) {
                                     if workspace.sortField == field {
                                         workspace.sortsAscending.toggle()
@@ -93,7 +93,7 @@ struct ContentView: View {
                         } label: {
                             Label("Sort", systemImage: "arrow.up.arrow.down")
                         }
-                        .help("Sort Images")
+                        .help("Sort Media")
                     }
                     ToolbarItemGroup {
                         if workspace.viewMode == .gallery {
@@ -120,7 +120,7 @@ struct ContentView: View {
         .alert(item: $workspace.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
         }
-        .alert("Rename Image", isPresented: $workspace.asksToRename) {
+        .alert("Rename File", isPresented: $workspace.asksToRename) {
             TextField("Filename", text: $proposedFilename)
             Button("Rename") {
                 Task { await workspace.renameSelected(to: proposedFilename) }
@@ -129,13 +129,13 @@ struct ContentView: View {
         } message: {
             Text("Choose a new filename. Folio keeps the current extension if you omit one.")
         }
-        .confirmationDialog("Move selected images to Trash?", isPresented: $workspace.asksToTrash) {
+        .confirmationDialog("Move selected files to Trash?", isPresented: $workspace.asksToTrash) {
             Button("Move to Trash", role: .destructive) {
                 Task { await workspace.trashSelected() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You can restore the images from the macOS Trash.")
+            Text("You can restore the files from the macOS Trash.")
         }
         .quickLookPreview($workspace.quickLookURL)
         .onAppear {
@@ -160,23 +160,51 @@ struct ContentView: View {
 
     @ViewBuilder
     private var browser: some View {
-        if workspace.viewingImageID != nil {
-            ImageViewerView()
+        if workspace.viewingAssetID != nil {
+            MediaViewerView()
         } else if workspace.folders.isEmpty {
             ContentUnavailableView {
                 Label("No Folders Yet", systemImage: "photo.on.rectangle.angled")
             } description: {
-                Text("Add an image folder to start browsing in Folio.")
+                Text("Add a folder of images or videos to start browsing in Folio.")
             } actions: {
                 Button("Add Folder…") { Task { await workspace.promptToAddFolders() } }
             }
         } else if workspace.currentFolder == nil {
             ContentUnavailableView("Folder Unavailable", systemImage: "folder.badge.questionmark", description: Text("Restore folder permission from the sidebar."))
         } else {
-            switch workspace.viewMode {
-            case .gallery: GalleryBrowserView()
-            case .list: ListBrowserView()
-            case .columns: ColumnBrowserView()
+            VStack(spacing: 0) {
+                HStack {
+                    Picker("Media", selection: $workspace.mediaFilter) {
+                        Text("All").tag(MediaKind?.none)
+                        Text("Videos (\(workspace.videoCount))").tag(MediaKind?.some(.video))
+                        Text("Images (\(workspace.imageCount))").tag(MediaKind?.some(.image))
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    Spacer()
+                    Toggle("Include Subfolders", isOn: $preferences.recursiveScanning)
+                        .toggleStyle(.checkbox)
+                        .help("Scan subfolders in all workspace folders")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                Divider()
+                ScrollViewReader { proxy in
+                    Group {
+                        switch workspace.viewMode {
+                        case .gallery: GalleryBrowserView()
+                        case .list: ListBrowserView()
+                        case .columns: ColumnBrowserView()
+                        }
+                    }
+                    .onAppear {
+                        if workspace.selectedCount == 1, let id = workspace.selectedAssetIDs.first {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
+                }
             }
         }
     }
@@ -197,7 +225,7 @@ struct ContentView: View {
     }
 }
 
-/// Renders one expandable folder row and accepts image drops into that directory.
+/// Renders one expandable folder row and accepts media drops into that directory.
 private struct SidebarFolderRow: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     let node: FolderTreeNode

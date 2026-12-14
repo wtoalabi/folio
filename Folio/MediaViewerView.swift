@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// Displays one image with independent image navigation, zoom, and metadata.
-struct ImageViewerView: View {
+/// Plays movies or displays images in a single, keyboard-navigable gallery.
+struct MediaViewerView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     @State private var loadedImage: NSImage?
     @State private var loadingFailed = false
@@ -11,6 +11,8 @@ struct ImageViewerView: View {
     @State private var showsFilmstrip = true
 
     var body: some View {
+        let sequence = workspace.galleryAssets
+        let current = workspace.viewingAsset
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button(action: returnToFolderBrowser) {
@@ -20,21 +22,25 @@ struct ImageViewerView: View {
                 .controlSize(.small)
                 .help("Return to Folders")
                 Divider().frame(height: 20)
-                Button { workspace.stepImage(by: -1) } label: { Image(systemName: "chevron.left") }
-                    .help("Previous Image")
-                Button { workspace.stepImage(by: 1) } label: { Image(systemName: "chevron.right") }
-                    .help("Next Image")
-                Divider().frame(height: 20)
-                Button { workspace.zoomViewerOut() } label: { Image(systemName: "minus.magnifyingglass") }
-                    .help("Zoom Out")
-                Button { workspace.zoomViewerIn() } label: { Image(systemName: "plus.magnifyingglass") }
-                    .help("Zoom In")
-                Button("Fit") { workspace.fitViewer() }
-                    .help("Fit to Window")
-                Button("100%") { workspace.actualViewerSize() }
-                    .help("Actual Size")
+                Button { workspace.stepGallery(by: -1) } label: { Image(systemName: "chevron.left") }
+                    .help(current?.kind == .video ? "Previous Video (←)" : "Previous Image (←)")
+                    .disabled(sequence.count < 2)
+                Button { workspace.stepGallery(by: 1) } label: { Image(systemName: "chevron.right") }
+                    .help(current?.kind == .video ? "Next Video (→)" : "Next Image (→)")
+                    .disabled(sequence.count < 2)
+                if current?.kind == .image {
+                    Divider().frame(height: 20)
+                    Button { workspace.zoomViewerOut() } label: { Image(systemName: "minus.magnifyingglass") }
+                        .help("Zoom Out")
+                    Button { workspace.zoomViewerIn() } label: { Image(systemName: "plus.magnifyingglass") }
+                        .help("Zoom In")
+                    Button("Fit") { workspace.fitViewer() }
+                        .help("Fit to Window")
+                    Button("100%") { workspace.actualViewerSize() }
+                        .help("Actual Size")
+                }
                 Spacer()
-                Text(workspace.viewingAsset?.filename ?? "Image")
+                Text(current?.filename ?? "Gallery")
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()
@@ -46,9 +52,15 @@ struct ImageViewerView: View {
             .buttonStyle(.borderless)
             .padding(12)
             Divider()
-            if let asset = workspace.viewingAsset {
+            if let asset = current {
                 Group {
-                    if loadingFailed {
+                    if asset.kind == .video {
+                        GalleryVideoPlayer(
+                            url: asset.url,
+                            step: workspace.stepGallery(by:),
+                            close: returnToFolderBrowser
+                        )
+                    } else if loadingFailed {
                         ContentUnavailableView("Could Not Open Image", systemImage: "exclamationmark.triangle", description: Text("The file may be corrupt or its format is unavailable on this Mac."))
                     } else if usesWebKit(asset) {
                         WebImagePreview(
@@ -68,17 +80,18 @@ struct ImageViewerView: View {
                 .task(id: asset.id) {
                     loadedImage = nil
                     loadingFailed = false
-                    guard !usesWebKit(asset) else { return }
+                    guard asset.kind == .image, !usesWebKit(asset) else { return }
                     let url = asset.url
                     let image = await Task.detached(priority: .userInitiated) {
                         NSImage(contentsOf: url)
                     }.value
+                    guard !Task.isCancelled else { return }
                     loadedImage = image
                     loadingFailed = image == nil
                 }
                 Divider()
                 HStack(spacing: 16) {
-                    Text(asset.filename).lineLimit(1)
+                    if let duration = asset.durationLabel { Text(duration).monospacedDigit() }
                     Text(asset.dimensionsLabel)
                     Text(asset.fileSizeLabel)
                     Text(asset.fileType)
@@ -95,9 +108,11 @@ struct ImageViewerView: View {
                         HStack(spacing: 10) {
                             Label("Gallery", systemImage: "rectangle.grid.1x2")
                                 .font(.caption.weight(.semibold))
-                            Text("\(workspace.visibleImages.count) images")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            if let index = sequence.firstIndex(where: { $0.id == asset.id }) {
+                                Text("\(index + 1) of \(sequence.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Text("Thumbnail Size")
                                 .font(.caption)
@@ -113,17 +128,22 @@ struct ImageViewerView: View {
                             .buttonStyle(.borderless)
                             .help("Hide Gallery")
                         }
-                        ScrollView(.horizontal) {
-                            LazyHStack(spacing: 10) {
-                                ForEach(workspace.visibleImages) { galleryAsset in
-                                    GalleryThumbnail(
-                                        asset: galleryAsset,
-                                        size: filmstripThumbnailSize,
-                                        isSelected: galleryAsset.id == asset.id
-                                    )
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal) {
+                                LazyHStack(spacing: 10) {
+                                    ForEach(sequence) { galleryAsset in
+                                        GalleryThumbnail(
+                                            asset: galleryAsset,
+                                            size: filmstripThumbnailSize,
+                                            isSelected: galleryAsset.id == asset.id
+                                        )
+                                    }
                                 }
+                                .padding(.horizontal, 2)
                             }
-                            .padding(.horizontal, 2)
+                            .onChange(of: asset.id, initial: true) { _, id in
+                                proxy.scrollTo(id, anchor: .center)
+                            }
                         }
                         .frame(height: filmstripThumbnailSize + 30)
                     }
@@ -141,8 +161,8 @@ struct ImageViewerView: View {
         .frame(minWidth: 720, idealWidth: 1_050, minHeight: 520, idealHeight: 780)
         .onMoveCommand { direction in
             switch direction {
-            case .left: workspace.stepImage(by: -1)
-            case .right: workspace.stepImage(by: 1)
+            case .left: workspace.stepGallery(by: -1)
+            case .right: workspace.stepGallery(by: 1)
             default: break
             }
         }
@@ -151,11 +171,9 @@ struct ImageViewerView: View {
         }
     }
 
-    /// Closes the standalone image gallery and brings Folio's folder browser window forward.
-    /// Clearing the viewed image switches the main detail pane back to the folder browser while
-    /// preserving the current folder and image selection in the workspace.
+    /// Restores the browser with its current folder, filter, and file selection intact.
     private func returnToFolderBrowser() {
-        workspace.viewingImageID = nil
+        workspace.viewingAssetID = nil
     }
 
     /// Places a full-resolution still image inside a scrollable, pannable canvas.
@@ -163,7 +181,7 @@ struct ImageViewerView: View {
     ///   - image: Image loaded only after opening the full viewer.
     ///   - asset: Indexed dimensions used for actual-size scaling.
     /// - Returns: Scrollable preview at fit or selected zoom.
-    private func zoomableBitmap(_ image: NSImage, asset: ImageAsset) -> some View {
+    private func zoomableBitmap(_ image: NSImage, asset: MediaAsset) -> some View {
         GeometryReader { geometry in
             let screenScale = NSScreen.main?.backingScaleFactor ?? 2
             let naturalWidth = CGFloat(asset.pixelWidth ?? Int(image.size.width)) / screenScale
@@ -183,15 +201,15 @@ struct ImageViewerView: View {
     /// Routes formats requiring browser rendering through WebKit for animation and SVG.
     /// - Parameter asset: Indexed image metadata.
     /// - Returns: Whether the format should use the web preview.
-    private func usesWebKit(_ asset: ImageAsset) -> Bool {
+    private func usesWebKit(_ asset: MediaAsset) -> Bool {
         ["GIF", "WEBP", "SVG", "APNG"].contains(asset.fileType)
     }
 }
 
-/// Selects an image from the opened gallery's resizable filmstrip.
+/// Selects a file from the opened gallery's resizable filmstrip.
 private struct GalleryThumbnail: View {
     @EnvironmentObject private var workspace: WorkspaceModel
-    let asset: ImageAsset
+    let asset: MediaAsset
     let size: Double
     let isSelected: Bool
 
@@ -200,7 +218,7 @@ private struct GalleryThumbnail: View {
             workspace.open(asset)
         } label: {
             VStack(spacing: 5) {
-                ImageThumbnail(asset: asset, size: size)
+                MediaThumbnail(asset: asset, size: size)
                     .frame(width: size, height: size)
                     .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -213,13 +231,13 @@ private struct GalleryThumbnail: View {
             .background(isSelected ? Color.accentColor.opacity(0.24) : .clear, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .help(asset.filename)
+        .help(asset.url.path)
     }
 }
 
 /// Lets WebKit animate GIF, WebP, and APNG and render SVG documents.
 private struct WebImagePreview: NSViewRepresentable {
-    let asset: ImageAsset
+    let asset: MediaAsset
     let fitsWindow: Bool
     let zoom: Double
     @Binding var loadingFailed: Bool

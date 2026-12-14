@@ -2,36 +2,35 @@ import AppKit
 import Combine
 import UniformTypeIdentifiers
 
-/// Coordinates authorized folders, indexed images, navigation, and user file actions.
+/// Coordinates authorized folders, indexed assets, navigation, and user file actions.
 @MainActor
 final class WorkspaceModel: ObservableObject {
     @Published private(set) var folders: [WorkspaceFolder] = []
     @Published private(set) var directories: [FolderDirectory] = []
     @Published private(set) var sidebarTrees: [FolderTreeNode] = []
-    @Published private(set) var images: [ImageAsset] = []
-    @Published private(set) var visibleImages: [ImageAsset] = []
+    @Published private(set) var visibleAssets: [MediaAsset] = []
     @Published private(set) var isScanning = false
     @Published private(set) var selectedFolderPath: String?
-    @Published var selectedImageIDs: Set<String> = []
-    @Published var viewingImageID: String?
+    @Published var selectedAssetIDs: Set<String> = []
+    @Published var viewingAssetID: String?
     @Published var quickLookURL: URL?
     @Published var viewerFitsWindow = true
     @Published var viewerZoom = 1.0
     @Published var viewMode: FolioViewMode = .gallery
-    @Published var searchText = "" { didSet { rebuildVisibleImages() } }
-    @Published var searchScope: SearchScope = .currentFolder { didSet { rebuildVisibleImages() } }
-    @Published var sortField: ImageSortField = .name { didSet { rebuildVisibleImages() } }
-    @Published var sortsAscending = true { didSet { rebuildVisibleImages() } }
+    @Published var searchText = "" { didSet { rebuildVisibleAssets() } }
+    @Published var searchScope: SearchScope = .currentFolder { didSet { rebuildVisibleAssets() } }
+    @Published var sortField: MediaSortField = .name { didSet { rebuildVisibleAssets() } }
+    @Published var sortsAscending = true { didSet { rebuildVisibleAssets() } }
     @Published var alert: FolioAlert?
     @Published var asksToTrash = false
     @Published var asksToRename = false
     @Published var searchFocusRequest = 0
 
     private let accessStore = FolderAccessStore()
-    private let scanner = ImageScanner()
+    private let scanner = MediaScanner()
     private let watcher = FileSystemWatcher()
     private let fileOperations = FileOperationService()
-    private var scanTask: Task<ImageScanResult, Never>?
+    private var scanTask: Task<MediaScanResult, Never>?
     private var debounceTask: Task<Void, Never>?
     private var scanGeneration = 0
     private var hasRestored = false
@@ -41,22 +40,54 @@ final class WorkspaceModel: ObservableObject {
     private var forwardPaths: [String] = []
     private var selectionAnchorID: String?
     private var reportedUnreadablePaths: Set<String> = []
+    private var assets: [MediaAsset] = []
+    private var matchesByKind: [MediaKind: [MediaAsset]] = [:]
+    private var folderFilters = UserDefaults.standard.dictionary(forKey: "folio.folderFilters") as? [String: String] ?? [:]
 
     var canGoBack: Bool { !backPaths.isEmpty }
     var canGoForward: Bool { !forwardPaths.isEmpty }
-    var selectedAsset: ImageAsset? { images.first { selectedImageIDs.contains($0.id) } }
-    var viewingAsset: ImageAsset? { images.first { $0.id == viewingImageID } }
+    var selectedAsset: MediaAsset? { visibleAssets.first { selectedAssetIDs.contains($0.id) } }
+    var viewingAsset: MediaAsset? {
+        guard let viewingAssetID else { return nil }
+        return visibleAssets.first { $0.id == viewingAssetID }
+    }
     var currentFolder: FolderDirectory? { directories.first { $0.id == selectedFolderPath } }
-    var selectedCount: Int { selectedImageIDs.count }
+    var selectedCount: Int { selectedAssetIDs.count }
+    var videoCount: Int { matchesByKind[.video]?.count ?? 0 }
+    var imageCount: Int { matchesByKind[.image]?.count ?? 0 }
+
+    /// Remembers explicit filter choices per folder so a video project can reopen on Videos
+    /// while other folders keep showing all of their images and movies.
+    var mediaFilter: MediaKind? {
+        get {
+            guard let path = selectedFolderPath, let saved = folderFilters[path] else { return nil }
+            return MediaKind(rawValue: saved)
+        }
+        set {
+            guard let path = selectedFolderPath else { return }
+            folderFilters[path] = newValue?.rawValue
+            UserDefaults.standard.set(folderFilters, forKey: "folio.folderFilters")
+            rebuildVisibleAssets()
+        }
+    }
+
+    /// Keeps keyboard navigation and the filmstrip in the same order, skipping stills
+    /// during a movie session even when the browser shows all types together.
+    var galleryAssets: [MediaAsset] {
+        guard let kind = viewingAsset?.kind else { return [] }
+        return matchesByKind[kind] ?? []
+    }
+
     var statusText: String {
         if folders.isEmpty { return "Add a folder to begin" }
-        if isScanning { return "Scanning images…" }
-        let count = visibleImages.count
-        return "\(count) image\(count == 1 ? "" : "s") • \(selectedCount) selected"
+        if isScanning { return "Scanning media…" }
+        let count = visibleAssets.count
+        let noun = mediaFilter?.rawValue ?? "item"
+        return "\(count) \(noun)\(count == 1 ? "" : "s") • \(selectedCount) selected"
     }
 
     /// Restores bookmarks once per app session and indexes authorized roots.
-    /// - Parameter recursive: Current preference for nested image indexing.
+    /// - Parameter recursive: Current preference for nested media indexing.
     func restoreFolders(recursive: Bool) async {
         guard !hasRestored else { return }
         hasRestored = true
@@ -92,18 +123,17 @@ final class WorkspaceModel: ObservableObject {
         let result = await task.value
         guard generation == scanGeneration else { return }
         isScanning = false
-        images = result.images
+        assets = result.assets
         directories = result.directories
         sidebarTrees = buildSidebarTrees()
         if selectedFolderPath == nil || !directories.contains(where: { $0.id == selectedFolderPath }) {
             selectedFolderPath = folders.first(where: \.permissionAvailable)?.path
         }
-        selectedImageIDs.formIntersection(Set(images.map(\.id)))
-        if let viewingImageID, !images.contains(where: { $0.id == viewingImageID }) {
-            self.viewingImageID = nil
-            alert = FolioAlert(title: "Image Unavailable", message: "The image was moved, renamed, or deleted while it was open.")
+        if let viewingAssetID, !assets.contains(where: { $0.id == viewingAssetID }) {
+            self.viewingAssetID = nil
+            alert = FolioAlert(title: "File Unavailable", message: "The file was moved, renamed, or deleted while it was open.")
         }
-        rebuildVisibleImages()
+        rebuildVisibleAssets()
         let newFailures = Set(result.unreadableFolders).subtracting(reportedUnreadablePaths)
         if let first = newFailures.first {
             reportedUnreadablePaths.formUnion(newFailures)
@@ -126,7 +156,7 @@ final class WorkspaceModel: ObservableObject {
     func promptToAddFolders() async {
         let panel = NSOpenPanel()
         panel.title = "Add Folders to Folio"
-        panel.message = "Choose image folders to keep in your workspace."
+        panel.message = "Choose folders with images or videos to keep in your workspace."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
@@ -169,7 +199,7 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    /// Forgets a root and its images while leaving all files on disk untouched.
+    /// Forgets a root and its assets while leaving all files on disk untouched.
     /// - Parameter folder: Workspace root to remove from Folio.
     func removeFolder(_ folder: WorkspaceFolder) async {
         accessStore.remove(id: folder.id)
@@ -186,13 +216,17 @@ final class WorkspaceModel: ObservableObject {
     /// Opens a directory and records the old location in folder navigation history.
     /// - Parameter path: Discovered directory path.
     func navigate(to path: String) {
-        guard directories.contains(where: { $0.id == path }), path != selectedFolderPath else { return }
+        guard path != selectedFolderPath else {
+            viewingAssetID = nil
+            return
+        }
+        guard directories.contains(where: { $0.id == path }) else { return }
         if let selectedFolderPath { backPaths.append(selectedFolderPath) }
         forwardPaths.removeAll()
         selectFolder(path)
     }
 
-    /// Returns to the previous visited folder without changing image navigation.
+    /// Returns to the previous folder in the navigation history.
     func goBack() {
         guard let path = backPaths.popLast() else { return }
         if let selectedFolderPath { forwardPaths.append(selectedFolderPath) }
@@ -208,38 +242,41 @@ final class WorkspaceModel: ObservableObject {
 
     /// Applies command-click and shift-click selection in the current sorted order.
     /// - Parameters:
-    ///   - asset: Clicked image.
+    ///   - asset: Clicked file.
     ///   - extends: Whether Command is held.
     ///   - ranges: Whether Shift is held.
-    func select(_ asset: ImageAsset, extends: Bool = false, ranges: Bool = false) {
+    func select(_ asset: MediaAsset, extends: Bool = false, ranges: Bool = false) {
+        // A file in an ancestor column belongs to that folder's gallery.
+        if !visibleAssets.contains(where: { $0.id == asset.id }) {
+            navigate(to: asset.parentPath)
+        }
         if ranges, let selectionAnchorID,
-           let start = visibleImages.firstIndex(where: { $0.id == selectionAnchorID }),
-           let end = visibleImages.firstIndex(where: { $0.id == asset.id }) {
-            selectedImageIDs.formUnion(visibleImages[min(start, end)...max(start, end)].map(\.id))
+           let start = visibleAssets.firstIndex(where: { $0.id == selectionAnchorID }),
+           let end = visibleAssets.firstIndex(where: { $0.id == asset.id }) {
+            selectedAssetIDs.formUnion(visibleAssets[min(start, end)...max(start, end)].map(\.id))
         } else if extends {
-            if selectedImageIDs.contains(asset.id) {
-                selectedImageIDs.remove(asset.id)
+            if selectedAssetIDs.contains(asset.id) {
+                selectedAssetIDs.remove(asset.id)
             } else {
-                selectedImageIDs.insert(asset.id)
+                selectedAssetIDs.insert(asset.id)
             }
             selectionAnchorID = asset.id
         } else {
-            selectedImageIDs = [asset.id]
+            selectedAssetIDs = [asset.id]
             selectionAnchorID = asset.id
         }
     }
 
-    /// Presents the full viewer for a selected image.
-    /// - Parameter asset: Image to open.
-    func open(_ asset: ImageAsset) {
-        selectedImageIDs = [asset.id]
-        selectionAnchorID = asset.id
-        viewingImageID = asset.id
+    /// Presents the full viewer for a selected file.
+    /// - Parameter asset: File to open.
+    func open(_ asset: MediaAsset) {
+        select(asset)
+        viewingAssetID = asset.id
         viewerFitsWindow = true
         viewerZoom = 1
     }
 
-    /// Presents native Quick Look for the first selected image.
+    /// Presents native Quick Look for the first selected file.
     func quickLookSelected() {
         quickLookURL = selectedAsset?.url
     }
@@ -273,16 +310,21 @@ final class WorkspaceModel: ObservableObject {
         viewerZoom = max(viewerZoom / 1.25, 0.1)
     }
 
-    /// Moves within the visible image sequence independently of folder history.
+    /// Steps through the active filmstrip without changing folders. Video navigation
+    /// wraps at either end so the first clip can also be followed with the left arrow.
     /// - Parameter offset: Minus one for previous or plus one for next.
-    func stepImage(by offset: Int) {
-        guard let viewingImageID,
-              let index = visibleImages.firstIndex(where: { $0.id == viewingImageID }) else { return }
-        let next = index + offset
-        guard visibleImages.indices.contains(next) else { return }
-        let asset = visibleImages[next]
-        self.viewingImageID = asset.id
-        selectedImageIDs = [asset.id]
+    func stepGallery(by offset: Int) {
+        guard let current = viewingAsset, let sequence = matchesByKind[current.kind],
+              sequence.count > 1, let index = sequence.firstIndex(where: { $0.id == current.id }) else { return }
+        var next = index + offset
+        if current.kind == .video {
+            next = (next + sequence.count) % sequence.count
+        }
+        guard sequence.indices.contains(next) else { return }
+        let asset = sequence[next]
+        self.viewingAssetID = asset.id
+        selectedAssetIDs = [asset.id]
+        selectionAnchorID = asset.id
     }
 
     /// Exposes child directories for a Finder-style column or sidebar row.
@@ -293,11 +335,15 @@ final class WorkspaceModel: ObservableObject {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    /// Exposes the current indexed images directly within a directory.
-    /// - Parameter path: Directory path.
-    /// - Returns: Direct images in the current sort order.
-    func images(in path: String) -> [ImageAsset] {
-        images.filter { $0.parentPath == path }.sorted(by: compareImages)
+    /// Uses the full browser results in the selected column and avoids repeating
+    /// descendants in every ancestor column.
+    /// - Parameter path: Directory represented by this column.
+    /// - Returns: Sorted files that match the directory's media filter.
+    func columnAssets(in path: String) -> [MediaAsset] {
+        if path == selectedFolderPath { return visibleAssets }
+        let filter = folderFilters[path].flatMap(MediaKind.init(rawValue:))
+        return assets.filter { $0.parentPath == path && (filter == nil || $0.kind == filter) }
+            .sorted(by: compareAssets)
     }
 
     /// Builds the root-to-current path used by Finder-style columns.
@@ -316,9 +362,9 @@ final class WorkspaceModel: ObservableObject {
         return paths.reversed()
     }
 
-    /// Shows the rename prompt when exactly one image is selected.
+    /// Shows the rename prompt when exactly one file is selected.
     func requestRename() {
-        guard selectedImageIDs.count == 1 else { return }
+        guard selectedAssetIDs.count == 1 else { return }
         asksToRename = true
     }
 
@@ -328,15 +374,15 @@ final class WorkspaceModel: ObservableObject {
         guard let asset = selectedAsset else { return }
         do {
             let destination = try await fileOperations.rename(asset.url, to: name)
-            selectedImageIDs = [destination.standardizedFileURL.path]
-            if viewingImageID == asset.id { viewingImageID = destination.standardizedFileURL.path }
+            selectedAssetIDs = [destination.standardizedFileURL.path]
+            if viewingAssetID == asset.id { viewingAssetID = destination.standardizedFileURL.path }
             await refresh(recursive: recursiveScanning)
         } catch {
             show(error, title: "Rename Failed")
         }
     }
 
-    /// Creates copies next to all selected images and refreshes the current directory.
+    /// Creates copies next to all selected files and refreshes the current directory.
     func duplicateSelected() async {
         let selected = selectedAssets()
         for asset in selected {
@@ -346,12 +392,12 @@ final class WorkspaceModel: ObservableObject {
         await refresh(recursive: recursiveScanning)
     }
 
-    /// Opens a folder chooser before copying or moving selected images.
+    /// Opens a folder chooser before copying or moving selected files.
     /// - Parameter mode: Requested transfer behavior.
-    func promptToTransferSelected(mode: ImageTransferMode) async {
-        guard !selectedImageIDs.isEmpty else { return }
+    func promptToTransferSelected(mode: MediaTransferMode) async {
+        guard !selectedAssetIDs.isEmpty else { return }
         let panel = NSOpenPanel()
-        panel.title = mode == .copy ? "Copy Images To" : "Move Images To"
+        panel.title = mode == .copy ? "Copy Files To" : "Move Files To"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.directoryURL = currentFolder?.url
@@ -368,15 +414,15 @@ final class WorkspaceModel: ObservableObject {
         await refresh(recursive: recursiveScanning)
     }
 
-    /// Requests confirmation or immediately trashes selected images per preferences.
+    /// Requests confirmation or immediately trashes selected files per preferences.
     /// - Parameter confirms: Whether the user enabled the Trash confirmation dialog.
     func requestTrash(confirms: Bool) {
-        guard !selectedImageIDs.isEmpty else { return }
+        guard !selectedAssetIDs.isEmpty else { return }
         if confirms { asksToTrash = true }
         else { Task { await trashSelected() } }
     }
 
-    /// Moves every selected image into macOS Trash and refreshes the index.
+    /// Moves every selected file into macOS Trash and refreshes the index.
     func trashSelected() async {
         asksToTrash = false
         for asset in selectedAssets() {
@@ -386,41 +432,41 @@ final class WorkspaceModel: ObservableObject {
         await refresh(recursive: recursiveScanning)
     }
 
-    /// Reveals the first selected image in Finder.
+    /// Reveals the first selected file in Finder.
     func revealSelectedInFinder() {
         guard let asset = selectedAsset else { return }
         NSWorkspace.shared.activateFileViewerSelecting([asset.url])
     }
 
-    /// Places the first selected image's full path on the system clipboard.
+    /// Places the first selected file's full path on the system clipboard.
     func copySelectedPath() {
         guard let asset = selectedAsset else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(asset.url.path, forType: .string)
     }
 
-    /// Opens an image in its default external application.
-    /// - Parameter asset: Image to hand to Launch Services.
-    func openExternally(_ asset: ImageAsset) {
+    /// Opens a file in its default external application.
+    /// - Parameter asset: File to hand to Launch Services.
+    func openExternally(_ asset: MediaAsset) {
         NSWorkspace.shared.open(asset.url)
     }
 
-    /// Opens an image with a specific installed macOS application.
+    /// Opens a file with a specific installed macOS application.
     /// - Parameters:
-    ///   - asset: Image to open.
+    ///   - asset: File to open.
     ///   - application: Application bundle URL chosen from Open With.
-    func open(_ asset: ImageAsset, with application: URL) {
+    func open(_ asset: MediaAsset, with application: URL) {
         NSWorkspace.shared.open([asset.url], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    /// Lists installed apps that Launch Services reports for the selected image.
-    /// - Parameter asset: Image whose type determines the application list.
+    /// Lists installed apps that Launch Services reports for the selected file.
+    /// - Parameter asset: File whose type determines the application list.
     /// - Returns: Available application bundle URLs.
-    func applications(for asset: ImageAsset) -> [URL] {
+    func applications(for asset: MediaAsset) -> [URL] {
         NSWorkspace.shared.urlsForApplications(toOpen: asset.url)
     }
 
-    /// Accepts image URL providers from Finder or another Folio folder.
+    /// Accepts file URL providers from Finder or another Folio folder.
     /// - Parameters:
     ///   - providers: Pasteboard file URL providers.
     ///   - targetPath: Destination directory in the workspace.
@@ -437,7 +483,7 @@ final class WorkspaceModel: ObservableObject {
                 else { url = nil }
                 guard let url else { return }
                 Task { @MainActor [weak self] in
-                    await self?.importDroppedImage(url, into: targetPath)
+                    await self?.importDroppedFile(url, into: targetPath)
                 }
             }
         }
@@ -489,31 +535,42 @@ final class WorkspaceModel: ObservableObject {
     /// - Parameter path: New current directory path.
     private func selectFolder(_ path: String) {
         selectedFolderPath = path
-        viewingImageID = nil
-        selectedImageIDs.removeAll()
+        viewingAssetID = nil
+        selectedAssetIDs.removeAll()
         selectionAnchorID = nil
         if remembersLastFolder { UserDefaults.standard.set(path, forKey: "folio.lastFolderPath") }
-        rebuildVisibleImages()
+        rebuildVisibleAssets()
         if !recursiveScanning { Task { await refresh(recursive: false) } }
     }
 
-    /// Derives the visible search and sort snapshot once per relevant state change.
-    private func rebuildVisibleImages() {
-        guard let selectedFolderPath else { visibleImages = []; return }
+    /// Scopes the browser, search counts and gallery to the same sorted results. A directory
+    /// boundary prevents sibling folders such as "videos-old" from matching "videos".
+    private func rebuildVisibleAssets() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        visibleImages = images.filter { asset in
-            let inScope = !query.isEmpty && searchScope == .entireWorkspace
-                ? true : asset.parentPath == selectedFolderPath
+        let workspaceSearch = !query.isEmpty && searchScope == .entireWorkspace
+        let path = selectedFolderPath ?? ""
+        let prefix = path == "/" ? path : path + "/"
+        let matches = assets.filter { asset in
+            let inScope = workspaceSearch || asset.parentPath == path
+                || (recursiveScanning && !path.isEmpty && asset.id.hasPrefix(prefix))
             return inScope && (query.isEmpty || asset.filename.localizedStandardContains(query))
-        }.sorted(by: compareImages)
+        }.sorted(by: compareAssets)
+        matchesByKind = Dictionary(grouping: matches, by: \.kind)
+        visibleAssets = mediaFilter.map { matchesByKind[$0] ?? [] } ?? matches
+
+        // Hidden selections must never be renamed, moved or trashed by a later command.
+        let visibleIDs = Set(visibleAssets.map(\.id))
+        selectedAssetIDs.formIntersection(visibleIDs)
+        if let selectionAnchorID, !visibleIDs.contains(selectionAnchorID) { self.selectionAnchorID = nil }
+        if let viewingAssetID, !visibleIDs.contains(viewingAssetID) { self.viewingAssetID = nil }
     }
 
     /// Compares the chosen metadata field with a filename tie-breaker.
     /// - Parameters:
-    ///   - left: First image.
-    ///   - right: Second image.
-    /// - Returns: Whether the first image precedes the second in the current order.
-    private func compareImages(_ left: ImageAsset, _ right: ImageAsset) -> Bool {
+    ///   - left: First file.
+    ///   - right: Second file.
+    /// - Returns: Whether the first file precedes the second in the current order.
+    private func compareAssets(_ left: MediaAsset, _ right: MediaAsset) -> Bool {
         let comparison: ComparisonResult
         switch sortField {
         case .name: comparison = left.filename.localizedStandardCompare(right.filename)
@@ -521,14 +578,18 @@ final class WorkspaceModel: ObservableObject {
         case .dateModified: comparison = compare(left.modifiedAt, right.modifiedAt)
         case .fileSize: comparison = compare(left.fileSize, right.fileSize)
         case .fileType: comparison = left.fileType.localizedStandardCompare(right.fileType)
+        case .duration: comparison = compare(left.duration ?? 0, right.duration ?? 0)
         case .dimensions:
             comparison = compare(
                 (left.pixelWidth ?? 0) * (left.pixelHeight ?? 0),
                 (right.pixelWidth ?? 0) * (right.pixelHeight ?? 0)
             )
         }
-        let resolved = comparison == .orderedSame
+        var resolved = comparison == .orderedSame
             ? left.filename.localizedStandardCompare(right.filename) : comparison
+        if resolved == .orderedSame {
+            resolved = left.id.localizedStandardCompare(right.id)
+        }
         return sortsAscending ? resolved == .orderedAscending : resolved == .orderedDescending
     }
 
@@ -573,16 +634,16 @@ final class WorkspaceModel: ObservableObject {
     }
 
     /// Preserves the current visible ordering for multi-file operations.
-    /// - Returns: Selected assets, including selections outside the current search result.
-    private func selectedAssets() -> [ImageAsset] {
-        images.filter { selectedImageIDs.contains($0.id) }
+    /// - Returns: Only selected files that are still visible after filtering.
+    private func selectedAssets() -> [MediaAsset] {
+        visibleAssets.filter { selectedAssetIDs.contains($0.id) }
     }
 
-    /// Copies Finder files into Folio or moves images dragged between workspace folders.
+    /// Copies Finder files into Folio or moves assets dragged between workspace folders.
     /// - Parameters:
     ///   - source: Dropped file URL.
     ///   - targetPath: Workspace destination path.
-    private func importDroppedImage(_ source: URL, into targetPath: String) async {
+    private func importDroppedFile(_ source: URL, into targetPath: String) async {
         let isInternal = folders.contains {
             source.path == $0.path || source.path.hasPrefix($0.path + "/")
         }
@@ -594,7 +655,7 @@ final class WorkspaceModel: ObservableObject {
             )
             await refresh(recursive: recursiveScanning)
         } catch {
-            show(error, title: "Could Not Import Image")
+            show(error, title: "Could Not Import File")
         }
     }
 }

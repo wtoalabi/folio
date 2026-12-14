@@ -19,7 +19,7 @@ final class ThumbnailService {
     ///   - asset: Indexed file metadata, including its modification date.
     ///   - pointSize: Side length of the target thumbnail in points.
     /// - Returns: Quick Look's thumbnail or nil when the file cannot be rendered.
-    func thumbnail(for asset: ImageAsset, pointSize: CGFloat) async -> NSImage? {
+    func thumbnail(for asset: MediaAsset, pointSize: CGFloat) async -> NSImage? {
         let key = "\(asset.id)|\(asset.modifiedAt?.timeIntervalSince1970 ?? 0)|\(Int(pointSize))" as NSString
         if let cached = cache.object(forKey: key) { return cached }
 

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Displays the current image set as a responsive, lazy thumbnail grid.
+/// Displays the current media set as a responsive, lazy thumbnail grid.
 struct GalleryBrowserView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     @EnvironmentObject private var preferences: FolioPreferences
@@ -10,56 +10,48 @@ struct GalleryBrowserView: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: preferences.thumbnailSize, maximum: preferences.thumbnailSize + 32), spacing: 16)], spacing: 18) {
-                ForEach(workspace.visibleImages) { asset in
-                    ImageTile(asset: asset, size: preferences.thumbnailSize)
+                ForEach(workspace.visibleAssets) { asset in
+                    MediaTile(asset: asset, size: preferences.thumbnailSize)
                 }
             }
             .padding(20)
         }
         .overlay {
-            if workspace.visibleImages.isEmpty && !workspace.isScanning {
-                ContentUnavailableView("No Images", systemImage: "photo", description: Text("This folder or search has no supported images."))
+            if workspace.visibleAssets.isEmpty && !workspace.isScanning {
+                ContentUnavailableView("No Matching Media", systemImage: "photo.on.rectangle.angled", description: Text("Try another folder, search or media filter."))
             }
         }
     }
 }
 
 /// Shows one thumbnail and optional filename with standard macOS multi-selection.
-private struct ImageTile: View {
+private struct MediaTile: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     @EnvironmentObject private var preferences: FolioPreferences
-    let asset: ImageAsset
+    let asset: MediaAsset
     let size: Double
 
     var body: some View {
         VStack(spacing: 7) {
-            ImageThumbnail(asset: asset, size: size)
+            MediaThumbnail(asset: asset, size: size)
                 .frame(width: size, height: size)
                 .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             if preferences.showsFilenames {
-                Text(asset.filename)
+                MediaName(asset: asset, centered: true)
                     .font(.caption)
-                    .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .frame(width: size)
             }
         }
         .padding(5)
-        .background(workspace.selectedImageIDs.contains(asset.id) ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10))
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) { workspace.open(asset) }
-        .onTapGesture {
-            let flags = NSEvent.modifierFlags
-            workspace.select(asset, extends: flags.contains(.command), ranges: flags.contains(.shift))
-        }
-        .onDrag { NSItemProvider(object: asset.url as NSURL) }
-        .contextMenu { ImageContextMenu(asset: asset) }
+        .background(workspace.selectedAssetIDs.contains(asset.id) ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10))
+        .modifier(MediaInteraction(asset: asset))
         .accessibilityLabel(asset.filename)
     }
 }
 
-/// Displays sortable image metadata in compact, lazily created rows.
+/// Displays sortable media metadata in compact, lazily created rows.
 struct ListBrowserView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
 
@@ -68,20 +60,26 @@ struct ListBrowserView: View {
             LazyVStack(spacing: 0) {
                 HStack(spacing: 0) {
                     SortHeader("Filename", field: .name, width: 280)
+                    if workspace.videoCount > 0 && workspace.mediaFilter != .image {
+                        SortHeader("Duration", field: .duration, width: 85)
+                    }
                     SortHeader("Dimensions", field: .dimensions, width: 120)
                     SortHeader("File Size", field: .fileSize, width: 100)
                     SortHeader("Type", field: .fileType, width: 80)
                     SortHeader("Modified", field: .dateModified, width: 170)
                 }
                 .background(.bar)
-                ForEach(workspace.visibleImages) { asset in
+                ForEach(workspace.visibleAssets) { asset in
                     HStack(spacing: 0) {
                         HStack(spacing: 9) {
-                            ImageThumbnail(asset: asset, size: 36)
+                            MediaThumbnail(asset: asset, size: 36)
                                 .frame(width: 36, height: 36)
-                            Text(asset.filename).lineLimit(1)
+                            MediaName(asset: asset)
                         }
                         .frame(width: 280, alignment: .leading)
+                        if workspace.videoCount > 0 && workspace.mediaFilter != .image {
+                            Text(asset.durationLabel ?? "—").monospacedDigit().frame(width: 85, alignment: .leading)
+                        }
                         Text(asset.dimensionsLabel).frame(width: 120, alignment: .leading)
                         Text(asset.fileSizeLabel).frame(width: 100, alignment: .leading)
                         Text(asset.fileType).frame(width: 80, alignment: .leading)
@@ -91,23 +89,16 @@ struct ListBrowserView: View {
                     .font(.callout)
                     .frame(height: 48)
                     .padding(.horizontal, 10)
-                    .background(workspace.selectedImageIDs.contains(asset.id) ? Color.accentColor.opacity(0.2) : .clear)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { workspace.open(asset) }
-                    .onTapGesture {
-                        let flags = NSEvent.modifierFlags
-                        workspace.select(asset, extends: flags.contains(.command), ranges: flags.contains(.shift))
-                    }
-                    .onDrag { NSItemProvider(object: asset.url as NSURL) }
-                    .contextMenu { ImageContextMenu(asset: asset) }
+                    .background(workspace.selectedAssetIDs.contains(asset.id) ? Color.accentColor.opacity(0.2) : .clear)
+                    .modifier(MediaInteraction(asset: asset))
                     Divider()
                 }
             }
             .frame(minWidth: 780, alignment: .leading)
         }
         .overlay {
-            if workspace.visibleImages.isEmpty && !workspace.isScanning {
-                ContentUnavailableView("No Images", systemImage: "photo", description: Text("This folder or search has no supported images."))
+            if workspace.visibleAssets.isEmpty && !workspace.isScanning {
+                ContentUnavailableView("No Matching Media", systemImage: "photo.on.rectangle.angled", description: Text("Try another folder, search or media filter."))
             }
         }
     }
@@ -117,7 +108,7 @@ struct ListBrowserView: View {
 private struct SortHeader: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     let title: String
-    let field: ImageSortField
+    let field: MediaSortField
     let width: CGFloat
 
     /// Stores a title, sort field, and fixed list-column width.
@@ -125,7 +116,7 @@ private struct SortHeader: View {
     ///   - title: Visible column label.
     ///   - field: Metadata sort key.
     ///   - width: Column width in points.
-    init(_ title: String, field: ImageSortField, width: CGFloat) {
+    init(_ title: String, field: MediaSortField, width: CGFloat) {
         self.title = title
         self.field = field
         self.width = width
@@ -151,7 +142,7 @@ private struct SortHeader: View {
     }
 }
 
-/// Presents folder levels, direct images, and selection details side by side.
+/// Presents folder levels, media files, and selection details side by side.
 struct ColumnBrowserView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
 
@@ -164,62 +155,25 @@ struct ColumnBrowserView: View {
                         Divider()
                     }
                 } else {
-                    SearchResultsColumn()
+                    FolderColumn(path: nil)
                     Divider()
                 }
-                ImagePreviewColumn()
+                MediaPreviewColumn()
             }
             .frame(maxHeight: .infinity)
         }
     }
 }
 
-/// Shows filename search matches in column mode, including workspace-wide matches.
-private struct SearchResultsColumn: View {
-    @EnvironmentObject private var workspace: WorkspaceModel
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(workspace.visibleImages) { asset in
-                    HStack(spacing: 8) {
-                        ImageThumbnail(asset: asset, size: 28)
-                            .frame(width: 28, height: 28)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(asset.filename).lineLimit(1)
-                            if workspace.searchScope == .entireWorkspace {
-                                Text(asset.parentPath).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .padding(5)
-                    .background(workspace.selectedImageIDs.contains(asset.id) ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { workspace.open(asset) }
-                    .onTapGesture {
-                        let flags = NSEvent.modifierFlags
-                        workspace.select(asset, extends: flags.contains(.command), ranges: flags.contains(.shift))
-                    }
-                    .onDrag { NSItemProvider(object: asset.url as NSURL) }
-                    .contextMenu { ImageContextMenu(asset: asset) }
-                }
-            }
-            .padding(8)
-        }
-        .frame(width: 290)
-    }
-}
-
-/// Lists one directory's child folders and images for Finder-style navigation.
+/// Lists one directory's child folders and media for Finder-style navigation.
 private struct FolderColumn: View {
     @EnvironmentObject private var workspace: WorkspaceModel
-    let path: String
+    let path: String?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(workspace.childDirectories(of: path)) { directory in
+                ForEach(path.map(workspace.childDirectories(of:)) ?? []) { directory in
                     Button {
                         workspace.navigate(to: directory.id)
                     } label: {
@@ -238,52 +192,48 @@ private struct FolderColumn: View {
                         workspace.acceptDrop(providers, into: directory.id)
                     }
                 }
-                ForEach(workspace.images(in: path)) { asset in
+                ForEach(path.map(workspace.columnAssets(in:)) ?? workspace.visibleAssets) { asset in
                     HStack(spacing: 8) {
-                        ImageThumbnail(asset: asset, size: 28)
+                        MediaThumbnail(asset: asset, size: 28)
                             .frame(width: 28, height: 28)
-                        Text(asset.filename).lineLimit(1)
+                        MediaName(asset: asset)
                         Spacer()
                     }
                     .padding(5)
-                    .background(workspace.selectedImageIDs.contains(asset.id) ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { workspace.open(asset) }
-                    .onTapGesture {
-                        let flags = NSEvent.modifierFlags
-                        workspace.select(asset, extends: flags.contains(.command), ranges: flags.contains(.shift))
-                    }
-                    .onDrag { NSItemProvider(object: asset.url as NSURL) }
-                    .contextMenu { ImageContextMenu(asset: asset) }
+                    .background(workspace.selectedAssetIDs.contains(asset.id) ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    .modifier(MediaInteraction(asset: asset))
                 }
             }
             .padding(8)
         }
-        .frame(width: 240)
+        .frame(width: path == nil ? 290 : 240)
     }
 }
 
-/// Shows a larger Quick Look preview and basic metadata for the selected image.
-private struct ImagePreviewColumn: View {
+/// Shows a larger Quick Look preview and basic metadata for the selected file.
+private struct MediaPreviewColumn: View {
     @EnvironmentObject private var workspace: WorkspaceModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let asset = workspace.selectedAsset {
-                ImageThumbnail(asset: asset, size: 280)
+                MediaThumbnail(asset: asset, size: 280)
                     .frame(maxWidth: .infinity)
                     .frame(height: 280)
                 Text(asset.filename).font(.headline).lineLimit(2)
                 Divider()
+                if let duration = asset.durationLabel {
+                    LabeledContent("Duration", value: duration)
+                }
                 LabeledContent("Dimensions", value: asset.dimensionsLabel)
                 LabeledContent("File Size", value: asset.fileSizeLabel)
                 LabeledContent("Type", value: asset.fileType)
                 LabeledContent("Created", value: asset.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
                 LabeledContent("Modified", value: asset.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
-                Button("Open Image") { workspace.open(asset) }
+                Button(asset.kind == .video ? "Play Video" : "Open Image") { workspace.open(asset) }
                 Spacer()
             } else {
-                ContentUnavailableView("Select an Image", systemImage: "photo", description: Text("Choose an image to see its details."))
+                ContentUnavailableView("Select a File", systemImage: "photo.on.rectangle.angled", description: Text("Choose an image or video to see its details."))
             }
         }
         .padding(20)
@@ -293,8 +243,8 @@ private struct ImagePreviewColumn: View {
 }
 
 /// Requests Quick Look thumbnails without loading full-size pixels into gallery cells.
-struct ImageThumbnail: View {
-    let asset: ImageAsset
+struct MediaThumbnail: View {
+    let asset: MediaAsset
     let size: Double
     @State private var image: NSImage?
 
@@ -305,22 +255,98 @@ struct ImageThumbnail: View {
                     .resizable()
                     .scaledToFit()
             } else {
-                Image(systemName: "photo")
+                Image(systemName: asset.kind == .video ? "film" : "photo")
                     .font(.system(size: min(size * 0.25, 38)))
                     .foregroundStyle(.tertiary)
             }
         }
+        .frame(width: size, height: size)
+        .overlay(alignment: .bottomTrailing) {
+            if asset.kind == .video {
+                HStack(spacing: 4) {
+                    Image(systemName: "play.fill")
+                    if size >= 80, let duration = asset.durationLabel {
+                        Text(duration).monospacedDigit()
+                    }
+                }
+                .font(.system(size: size < 56 ? 8 : 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.vertical, size < 56 ? 2 : 4)
+                .padding(.horizontal, size < 56 ? 3 : 6)
+                .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
+                .padding(size < 56 ? 1 : 5)
+            }
+        }
         .task(id: "\(asset.id)|\(asset.modifiedAt?.timeIntervalSince1970 ?? 0)|\(size)") {
-            image = await ThumbnailService.shared.thumbnail(for: asset, pointSize: size)
+            let thumbnail = await ThumbnailService.shared.thumbnail(for: asset, pointSize: size)
+            guard !Task.isCancelled else { return }
+            image = thumbnail
+        }
+    }
+}
+
+/// Shows the relative source directory under nested results to distinguish repeated filenames.
+private struct MediaName: View {
+    @EnvironmentObject private var workspace: WorkspaceModel
+    let asset: MediaAsset
+    var centered = false
+
+    var body: some View {
+        VStack(alignment: centered ? .center : .leading, spacing: 2) {
+            Text(asset.filename).lineLimit(centered ? 2 : 1)
+            if let folder = workspace.selectedFolderPath, asset.parentPath != folder {
+                let prefix = folder == "/" ? folder : folder + "/"
+                let path = asset.parentPath
+                Text(path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+    }
+}
+
+/// Shares file activation, modified selection and drag actions across all browser layouts.
+private struct MediaInteraction: ViewModifier {
+    @EnvironmentObject private var workspace: WorkspaceModel
+    let asset: MediaAsset
+
+    /// Plays a video on a plain click, keeping image double-clicks and macOS range selection intact.
+    /// - Parameter content: A grid tile, table row or column row for the indexed file.
+    /// - Returns: The row with consistent pointer, drag, context menu and accessibility actions.
+    func body(content: Content) -> some View {
+        Group {
+            if asset.kind == .video {
+                content.contentShape(Rectangle()).onTapGesture(perform: activate)
+            } else {
+                content.contentShape(Rectangle())
+                    .onTapGesture(count: 2) { workspace.open(asset) }
+                    .onTapGesture(perform: activate)
+            }
+        }
+        .onDrag { NSItemProvider(object: asset.url as NSURL) }
+        .contextMenu { MediaContextMenu(asset: asset) }
+        .help(asset.url.path)
+        .accessibilityAction { workspace.open(asset) }
+    }
+
+    /// Treats Command and Shift as selection gestures, avoiding accidental playback during file operations.
+    private func activate() {
+        let flags = NSEvent.modifierFlags
+        if asset.kind == .video && flags.intersection([.command, .shift]).isEmpty {
+            workspace.open(asset)
+        } else {
+            workspace.select(asset, extends: flags.contains(.command), ranges: flags.contains(.shift))
         }
     }
 }
 
 /// Provides consistent file actions for thumbnails, list rows, and columns.
-struct ImageContextMenu: View {
+struct MediaContextMenu: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     @EnvironmentObject private var preferences: FolioPreferences
-    let asset: ImageAsset
+    let asset: MediaAsset
 
     var body: some View {
         Button("Open") { workspace.open(asset) }
@@ -347,8 +373,8 @@ struct ImageContextMenu: View {
         Button("Copy File Path") { prepareSelection(); workspace.copySelectedPath() }
     }
 
-    /// Keeps existing multi-selection when the clicked image is already selected.
+    /// Keeps existing multi-selection when the clicked file is already selected.
     private func prepareSelection() {
-        if !workspace.selectedImageIDs.contains(asset.id) { workspace.select(asset) }
+        if !workspace.selectedAssetIDs.contains(asset.id) { workspace.select(asset) }
     }
 }

@@ -1,15 +1,16 @@
+import AVFoundation
 import Foundation
 import ImageIO
 
-/// Returns one cancellable snapshot of image metadata and navigable directories.
-struct ImageScanResult {
-    let images: [ImageAsset]
+/// Returns one cancellable snapshot of media metadata and navigable directories.
+struct MediaScanResult {
+    let assets: [MediaAsset]
     let directories: [FolderDirectory]
     let unreadableFolders: [String]
 }
 
 /// Enumerates workspace roots off the main actor and avoids full image decoding.
-actor ImageScanner {
+actor MediaScanner {
     private let resourceKeys: Set<URLResourceKey> = [
         .isDirectoryKey, .isRegularFileKey, .fileSizeKey,
         .creationDateKey, .contentModificationDateKey
@@ -18,18 +19,18 @@ actor ImageScanner {
     /// Scans all authorized roots, retaining directory navigation even in nonrecursive mode.
     /// - Parameters:
     ///   - roots: Security-scoped folders currently open by Folio.
-    ///   - recursively: Whether to index images under every nested directory.
+    ///   - recursively: Whether to index assets under every nested directory.
     ///   - focusedPath: Nested directory additionally indexed when recursive scanning is off.
     /// - Returns: Metadata, directory paths, and roots that became unreadable.
     func scan(
         roots: [WorkspaceFolder],
         recursively: Bool,
         focusedPath: String?
-    ) -> ImageScanResult {
-        var images: [ImageAsset] = []
+    ) async -> MediaScanResult {
+        var assets: [MediaAsset] = []
         var directories: [FolderDirectory] = []
         var unreadable: [String] = []
-        var seenImages: Set<String> = []
+        var seenAssets: Set<String> = []
         var seenDirectories: Set<String> = []
         let manager = FileManager.default
 
@@ -53,7 +54,7 @@ actor ImageScanner {
             if seenDirectories.insert(root.path).inserted {
                 directories.append(FolderDirectory(rootID: root.id, url: root.url, parentPath: nil))
             }
-            for case let url as URL in enumerator {
+            while let url = enumerator.nextObject() as? URL {
                 if Task.isCancelled { break }
                 guard let values = try? url.resourceValues(forKeys: resourceKeys) else { continue }
                 if values.isDirectory == true {
@@ -66,28 +67,59 @@ actor ImageScanner {
                     }
                     continue
                 }
-                guard values.isRegularFile == true, SupportedImageType.contains(url) else { continue }
+                guard values.isRegularFile == true, let kind = MediaKind(url: url) else { continue }
                 let parent = url.deletingLastPathComponent().standardizedFileURL.path
                 guard recursively || parent == root.path || parent == focusedPath else { continue }
-                guard seenImages.insert(url.standardizedFileURL.path).inserted else { continue }
-                let dimensions = Self.dimensions(for: url)
-                images.append(ImageAsset(
+                let path = url.standardizedFileURL.path
+                guard seenAssets.insert(path).inserted else { continue }
+                let dimensions: (width: Int, height: Int)?
+                let duration: TimeInterval?
+                switch kind {
+                case .image:
+                    dimensions = Self.dimensions(for: url)
+                    duration = nil
+                case .video:
+                    (dimensions, duration) = await Self.videoMetadata(for: url)
+                }
+                assets.append(MediaAsset(
+                    id: path,
+                    parentPath: parent,
                     rootID: root.id,
                     url: url,
+                    kind: kind,
                     fileSize: Int64(values.fileSize ?? 0),
                     pixelWidth: dimensions?.width,
                     pixelHeight: dimensions?.height,
+                    duration: duration,
                     createdAt: values.creationDate,
                     modifiedAt: values.contentModificationDate
                 ))
             }
         }
 
-        return ImageScanResult(images: images, directories: directories, unreadableFolders: unreadable)
+        return MediaScanResult(assets: assets, directories: directories, unreadableFolders: unreadable)
+    }
+
+    /// Reads track headers without starting playback and accounts for phone camera rotation.
+    /// - Parameter url: A local movie within an authorized workspace folder.
+    /// - Returns: Available display dimensions and duration. Unreadable movies stay in the browser.
+    private static func videoMetadata(for url: URL) async -> ((Int, Int)?, TimeInterval?) {
+        let movie = AVURLAsset(url: url)
+        let duration = try? await movie.load(.duration).seconds
+        guard let track = try? await movie.loadTracks(withMediaType: .video).first,
+              let (size, transform) = try? await track.load(.naturalSize, .preferredTransform) else {
+            return (nil, duration)
+        }
+        let bounds = CGRect(origin: .zero, size: size).applying(transform)
+        guard let width = Int(exactly: bounds.width.rounded()), width > 0,
+              let height = Int(exactly: bounds.height.rounded()), height > 0 else {
+            return (nil, duration)
+        }
+        return ((width, height), duration)
     }
 
     /// Reads image container properties without creating a bitmap.
-    /// - Parameter url: Supported image URL.
+    /// - Parameter url: Supported file URL.
     /// - Returns: Pixel size when ImageIO or an SVG viewBox can report one.
     private static func dimensions(for url: URL) -> (width: Int, height: Int)? {
         if url.pathExtension.lowercased() == "svg" {

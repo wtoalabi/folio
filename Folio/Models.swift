@@ -1,16 +1,25 @@
 import Foundation
 
-/// Names every image extension accepted by the scanner and import workflow.
-enum SupportedImageType {
-    static let extensions: Set<String> = [
+/// Gives scanning, file transfers and the gallery a single definition of supported media.
+enum MediaKind: String {
+    case image
+    case video
+
+    private static let imageExtensions: Set<String> = [
         "jpg", "jpeg", "png", "gif", "webp", "svg", "heic", "tiff", "tif", "bmp", "avif", "apng"
     ]
+    private static let videoExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "qt", "mpg", "mpeg", "m2v", "3gp", "3g2", "avi",
+        "mkv", "webm", "mts", "m2ts", "wmv", "flv"
+    ]
 
-    /// Checks the extension without opening or decoding the file.
-    /// - Parameter url: Candidate file URL.
-    /// - Returns: Whether Folio can include the file in its workspace.
-    static func contains(_ url: URL) -> Bool {
-        extensions.contains(url.pathExtension.lowercased())
+    /// Classifies a file without decoding it, including movies that may need an external codec.
+    /// - Parameter url: Local file being indexed or imported. Unknown extensions return nil.
+    init?(url: URL) {
+        let ext = url.pathExtension.lowercased()
+        if Self.imageExtensions.contains(ext) { self = .image }
+        else if Self.videoExtensions.contains(ext) { self = .video }
+        else { return nil }
     }
 }
 
@@ -34,20 +43,26 @@ struct FolderDirectory: Identifiable, Hashable {
     var name: String { url.lastPathComponent }
 }
 
-/// Carries metadata gathered without decoding full-resolution image pixels.
-struct ImageAsset: Identifiable, Hashable {
+/// Keeps stable paths and container metadata for a photo or movie without retaining decoded frames.
+struct MediaAsset: Identifiable, Hashable {
+    let id: String
+    let parentPath: String
     let rootID: UUID
     let url: URL
+    let kind: MediaKind
     let fileSize: Int64
     let pixelWidth: Int?
     let pixelHeight: Int?
+    let duration: TimeInterval?
     let createdAt: Date?
     let modifiedAt: Date?
 
-    var id: String { url.standardizedFileURL.path }
     var filename: String { url.lastPathComponent }
-    var parentPath: String { url.deletingLastPathComponent().standardizedFileURL.path }
     var fileType: String { url.pathExtension.uppercased() }
+    var durationLabel: String? {
+        guard let duration, duration.isFinite, duration > 0 else { return nil }
+        return Duration.seconds(duration.rounded(.up)).formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
     var dimensionsLabel: String {
         guard let pixelWidth, let pixelHeight else { return "—" }
         return "\(pixelWidth) × \(pixelHeight)"
@@ -57,7 +72,7 @@ struct ImageAsset: Identifiable, Hashable {
     }
 }
 
-/// Identifies Folio's three image browsing layouts.
+/// Identifies Folio's three media browsing layouts.
 enum FolioViewMode: String, CaseIterable, Identifiable {
     case gallery
     case list
@@ -75,13 +90,14 @@ enum FolioViewMode: String, CaseIterable, Identifiable {
 }
 
 /// Names the metadata values available for sorting in every browsing layout.
-enum ImageSortField: String, CaseIterable, Identifiable {
+enum MediaSortField: String, CaseIterable, Identifiable {
     case name
     case dateCreated
     case dateModified
     case fileSize
     case fileType
     case dimensions
+    case duration
 
     var id: String { rawValue }
     var title: String {
@@ -92,6 +108,7 @@ enum ImageSortField: String, CaseIterable, Identifiable {
         case .fileSize: return "File Size"
         case .fileType: return "File Type"
         case .dimensions: return "Dimensions"
+        case .duration: return "Duration"
         }
     }
 }
