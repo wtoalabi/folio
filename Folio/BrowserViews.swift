@@ -2,6 +2,34 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Exposes the active sort field and direction in both the browser and the open gallery.
+/// Changing the field picks its default order. The second menu allows an explicit override.
+struct MediaSortControls: View {
+    @EnvironmentObject private var workspace: WorkspaceModel
+
+    var body: some View {
+        let field = workspace.mediaSort.field
+        HStack(spacing: 6) {
+            Picker("Sort by", selection: Binding(
+                get: { workspace.mediaSort.field },
+                set: { workspace.mediaSort = MediaSort(field: $0) }
+            )) {
+                ForEach(MediaSortField.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            Picker("Sort order", selection: $workspace.mediaSort.ascending) {
+                Text(field.orderTitle(ascending: true)).tag(true)
+                Text(field.orderTitle(ascending: false)).tag(false)
+            }
+            .labelsHidden()
+        }
+        .pickerStyle(.menu)
+        .controlSize(.small)
+        .fixedSize()
+    }
+}
+
 /// Displays the current media set as a responsive, lazy thumbnail grid.
 struct GalleryBrowserView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
@@ -42,12 +70,32 @@ private struct MediaTile: View {
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .frame(width: size)
+                if let sortDetail {
+                    Text(sortDetail)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .frame(width: size)
+                }
             }
         }
         .padding(5)
         .background(workspace.selectedAssetIDs.contains(asset.id) ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10))
         .modifier(MediaInteraction(asset: asset))
         .accessibilityLabel(asset.filename)
+    }
+
+    /// Surfaces the metadata used to order the grid without repeating the filename,
+    /// folder, file extension or playback duration already shown on each tile.
+    private var sortDetail: String? {
+        switch workspace.mediaSort.field {
+        case .dateModified: return asset.modifiedLabel
+        case .dateCreated: return asset.createdLabel
+        case .fileSize: return asset.fileSizeLabel
+        case .dimensions: return asset.dimensionsLabel
+        case .duration, .name, .folder, .fileType: return nil
+        }
     }
 }
 
@@ -56,45 +104,49 @@ struct ListBrowserView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
 
     var body: some View {
+        let showsDuration = workspace.videoCount > 0 && workspace.mediaFilter != .image
         ScrollView([.vertical, .horizontal]) {
-            LazyVStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    SortHeader("Filename", field: .name, width: 280)
-                    if workspace.videoCount > 0 && workspace.mediaFilter != .image {
-                        SortHeader("Duration", field: .duration, width: 85)
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    ForEach(workspace.visibleAssets) { asset in
+                        HStack(spacing: 0) {
+                            HStack(spacing: 9) {
+                                MediaThumbnail(asset: asset, size: 36)
+                                MediaName(asset: asset)
+                            }
+                            .frame(width: 280, alignment: .leading)
+                            Text(asset.modifiedLabel).frame(width: 195, alignment: .leading)
+                            Text(asset.fileSizeLabel).frame(width: 100, alignment: .leading)
+                            Text(asset.createdLabel).frame(width: 195, alignment: .leading)
+                            if showsDuration {
+                                Text(asset.durationLabel ?? "—").monospacedDigit().frame(width: 85, alignment: .leading)
+                            }
+                            Text(asset.dimensionsLabel).frame(width: 120, alignment: .leading)
+                            Text(asset.fileType).frame(width: 80, alignment: .leading)
+                        }
+                        .font(.callout)
+                        .frame(height: 48)
+                        .padding(.horizontal, 10)
+                        .background(workspace.selectedAssetIDs.contains(asset.id) ? Color.accentColor.opacity(0.2) : .clear)
+                        .modifier(MediaInteraction(asset: asset))
+                        Divider()
                     }
-                    SortHeader("Dimensions", field: .dimensions, width: 120)
-                    SortHeader("File Size", field: .fileSize, width: 100)
-                    SortHeader("Type", field: .fileType, width: 80)
-                    SortHeader("Modified", field: .dateModified, width: 170)
-                }
-                .background(.bar)
-                ForEach(workspace.visibleAssets) { asset in
+                } header: {
                     HStack(spacing: 0) {
-                        HStack(spacing: 9) {
-                            MediaThumbnail(asset: asset, size: 36)
-                                .frame(width: 36, height: 36)
-                            MediaName(asset: asset)
+                        SortHeader("Filename", field: .name, width: 280)
+                        SortHeader("Date Modified", field: .dateModified, width: 195)
+                        SortHeader("File Size", field: .fileSize, width: 100)
+                        SortHeader("Date Created", field: .dateCreated, width: 195)
+                        if showsDuration {
+                            SortHeader("Duration", field: .duration, width: 85)
                         }
-                        .frame(width: 280, alignment: .leading)
-                        if workspace.videoCount > 0 && workspace.mediaFilter != .image {
-                            Text(asset.durationLabel ?? "—").monospacedDigit().frame(width: 85, alignment: .leading)
-                        }
-                        Text(asset.dimensionsLabel).frame(width: 120, alignment: .leading)
-                        Text(asset.fileSizeLabel).frame(width: 100, alignment: .leading)
-                        Text(asset.fileType).frame(width: 80, alignment: .leading)
-                        Text(asset.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
-                            .frame(width: 170, alignment: .leading)
+                        SortHeader("Dimensions", field: .dimensions, width: 120)
+                        SortHeader("Type", field: .fileType, width: 80)
                     }
-                    .font(.callout)
-                    .frame(height: 48)
                     .padding(.horizontal, 10)
-                    .background(workspace.selectedAssetIDs.contains(asset.id) ? Color.accentColor.opacity(0.2) : .clear)
-                    .modifier(MediaInteraction(asset: asset))
-                    Divider()
+                    .background(.bar)
                 }
             }
-            .frame(minWidth: 780, alignment: .leading)
         }
         .overlay {
             if workspace.visibleAssets.isEmpty && !workspace.isScanning {
@@ -124,19 +176,23 @@ private struct SortHeader: View {
 
     var body: some View {
         Button {
-            if workspace.sortField == field { workspace.sortsAscending.toggle() }
-            else { workspace.sortField = field; workspace.sortsAscending = true }
+            if workspace.mediaSort.field == field {
+                workspace.mediaSort.ascending.toggle()
+            } else {
+                workspace.mediaSort = MediaSort(field: field)
+            }
         } label: {
             HStack(spacing: 4) {
                 Text(title)
-                if workspace.sortField == field {
-                    Image(systemName: workspace.sortsAscending ? "chevron.up" : "chevron.down")
+                if workspace.mediaSort.field == field {
+                    Image(systemName: workspace.mediaSort.ascending ? "chevron.up" : "chevron.down")
                 }
                 Spacer()
             }
             .font(.caption.weight(.semibold))
             .frame(width: width, alignment: .leading)
             .padding(.vertical, 8)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -228,8 +284,8 @@ private struct MediaPreviewColumn: View {
                 LabeledContent("Dimensions", value: asset.dimensionsLabel)
                 LabeledContent("File Size", value: asset.fileSizeLabel)
                 LabeledContent("Type", value: asset.fileType)
-                LabeledContent("Created", value: asset.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
-                LabeledContent("Modified", value: asset.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
+                LabeledContent("Created", value: asset.createdLabel)
+                LabeledContent("Modified", value: asset.modifiedLabel)
                 Button(asset.kind == .video ? "Play Video" : "Open Image") { workspace.open(asset) }
                 Spacer()
             } else {

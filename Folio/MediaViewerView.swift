@@ -95,6 +95,11 @@ struct MediaViewerView: View {
                     Text(asset.dimensionsLabel)
                     Text(asset.fileSizeLabel)
                     Text(asset.fileType)
+                    if workspace.mediaSort.field == .dateCreated {
+                        Text(asset.createdLabel).help("Date Created")
+                    } else if workspace.mediaSort.field == .dateModified {
+                        Text(asset.modifiedLabel).help("Date Modified")
+                    }
                     Spacer()
                     Text(asset.url.path).lineLimit(1).truncationMode(.middle)
                 }
@@ -114,11 +119,15 @@ struct MediaViewerView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("Thumbnail Size")
-                                .font(.caption)
+                            MediaSortControls()
+                            Divider().frame(height: 16)
+                            Image(systemName: "photo")
                                 .foregroundStyle(.secondary)
-                            Slider(value: $filmstripThumbnailSize, in: 56...180)
-                                .frame(width: 140)
+                            Slider(value: $filmstripThumbnailSize, in: 56...180) {
+                                Text("Thumbnail Size")
+                            }
+                                .labelsHidden()
+                                .frame(width: 110)
                                 .help("Resize Gallery Thumbnails")
                             Button {
                                 showsFilmstrip = false
@@ -143,6 +152,9 @@ struct MediaViewerView: View {
                             }
                             .onChange(of: asset.id, initial: true) { _, id in
                                 proxy.scrollTo(id, anchor: .center)
+                            }
+                            .onChange(of: workspace.mediaSort) {
+                                proxy.scrollTo(asset.id, anchor: .center)
                             }
                         }
                         .frame(height: filmstripThumbnailSize + 30)

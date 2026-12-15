@@ -78,22 +78,6 @@ struct ContentView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .frame(width: 150)
-
-                        Menu {
-                            ForEach(MediaSortField.allCases) { field in
-                                Button(field.title) {
-                                    if workspace.sortField == field {
-                                        workspace.sortsAscending.toggle()
-                                    } else {
-                                        workspace.sortField = field
-                                        workspace.sortsAscending = true
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label("Sort", systemImage: "arrow.up.arrow.down")
-                        }
-                        .help("Sort Media")
                     }
                     ToolbarItemGroup {
                         if workspace.viewMode == .gallery {
@@ -174,19 +158,22 @@ struct ContentView: View {
             ContentUnavailableView("Folder Unavailable", systemImage: "folder.badge.questionmark", description: Text("Restore folder permission from the sidebar."))
         } else {
             VStack(spacing: 0) {
-                HStack {
-                    Picker("Media", selection: $workspace.mediaFilter) {
-                        Text("All").tag(MediaKind?.none)
-                        Text("Videos (\(workspace.videoCount))").tag(MediaKind?.some(.video))
-                        Text("Images (\(workspace.imageCount))").tag(MediaKind?.some(.image))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        mediaFilter
+                        Spacer(minLength: 8)
+                        MediaSortControls()
+                        Divider().frame(height: 18)
+                        includeSubfolders
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                    Spacer()
-                    Toggle("Include Subfolders", isOn: $preferences.recursiveScanning)
-                        .toggleStyle(.checkbox)
-                        .help("Scan subfolders in all workspace folders")
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            mediaFilter
+                            Spacer()
+                            includeSubfolders
+                        }
+                        MediaSortControls()
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -207,6 +194,24 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    private var mediaFilter: some View {
+        Picker("Media", selection: $workspace.mediaFilter) {
+            Text("All").tag(MediaKind?.none)
+            Text("Videos (\(workspace.videoCount))").tag(MediaKind?.some(.video))
+            Text("Images (\(workspace.imageCount))").tag(MediaKind?.some(.image))
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    private var includeSubfolders: some View {
+        Toggle("Include Subfolders", isOn: $preferences.recursiveScanning)
+            .toggleStyle(.checkbox)
+            .fixedSize()
+            .help("Scan subfolders in all workspace folders")
     }
 
     private var footer: some View {

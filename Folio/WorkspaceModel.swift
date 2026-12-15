@@ -19,8 +19,17 @@ final class WorkspaceModel: ObservableObject {
     @Published var viewMode: FolioViewMode = .gallery
     @Published var searchText = "" { didSet { rebuildVisibleAssets() } }
     @Published var searchScope: SearchScope = .currentFolder { didSet { rebuildVisibleAssets() } }
-    @Published var sortField: MediaSortField = .name { didSet { rebuildVisibleAssets() } }
-    @Published var sortsAscending = true { didSet { rebuildVisibleAssets() } }
+    @Published var mediaSort = MediaSort(
+        field: MediaSortField(rawValue: UserDefaults.standard.string(forKey: "folio.sortField") ?? "") ?? .name,
+        ascending: UserDefaults.standard.object(forKey: "folio.sortAscending") as? Bool
+    ) {
+        didSet {
+            guard mediaSort != oldValue else { return }
+            UserDefaults.standard.set(mediaSort.field.rawValue, forKey: "folio.sortField")
+            UserDefaults.standard.set(mediaSort.ascending, forKey: "folio.sortAscending")
+            rebuildVisibleAssets()
+        }
+    }
     @Published var alert: FolioAlert?
     @Published var asksToTrash = false
     @Published var asksToRename = false
@@ -343,7 +352,7 @@ final class WorkspaceModel: ObservableObject {
         if path == selectedFolderPath { return visibleAssets }
         let filter = folderFilters[path].flatMap(MediaKind.init(rawValue:))
         return assets.filter { $0.parentPath == path && (filter == nil || $0.kind == filter) }
-            .sorted(by: compareAssets)
+            .sorted(by: mediaSort.precedes)
     }
 
     /// Builds the root-to-current path used by Finder-style columns.
@@ -554,7 +563,7 @@ final class WorkspaceModel: ObservableObject {
             let inScope = workspaceSearch || asset.parentPath == path
                 || (recursiveScanning && !path.isEmpty && asset.id.hasPrefix(prefix))
             return inScope && (query.isEmpty || asset.filename.localizedStandardContains(query))
-        }.sorted(by: compareAssets)
+        }.sorted(by: mediaSort.precedes)
         matchesByKind = Dictionary(grouping: matches, by: \.kind)
         visibleAssets = mediaFilter.map { matchesByKind[$0] ?? [] } ?? matches
 
@@ -563,54 +572,6 @@ final class WorkspaceModel: ObservableObject {
         selectedAssetIDs.formIntersection(visibleIDs)
         if let selectionAnchorID, !visibleIDs.contains(selectionAnchorID) { self.selectionAnchorID = nil }
         if let viewingAssetID, !visibleIDs.contains(viewingAssetID) { self.viewingAssetID = nil }
-    }
-
-    /// Compares the chosen metadata field with a filename tie-breaker.
-    /// - Parameters:
-    ///   - left: First file.
-    ///   - right: Second file.
-    /// - Returns: Whether the first file precedes the second in the current order.
-    private func compareAssets(_ left: MediaAsset, _ right: MediaAsset) -> Bool {
-        let comparison: ComparisonResult
-        switch sortField {
-        case .name: comparison = left.filename.localizedStandardCompare(right.filename)
-        case .dateCreated: comparison = compare(left.createdAt, right.createdAt)
-        case .dateModified: comparison = compare(left.modifiedAt, right.modifiedAt)
-        case .fileSize: comparison = compare(left.fileSize, right.fileSize)
-        case .fileType: comparison = left.fileType.localizedStandardCompare(right.fileType)
-        case .duration: comparison = compare(left.duration ?? 0, right.duration ?? 0)
-        case .dimensions:
-            comparison = compare(
-                (left.pixelWidth ?? 0) * (left.pixelHeight ?? 0),
-                (right.pixelWidth ?? 0) * (right.pixelHeight ?? 0)
-            )
-        }
-        var resolved = comparison == .orderedSame
-            ? left.filename.localizedStandardCompare(right.filename) : comparison
-        if resolved == .orderedSame {
-            resolved = left.id.localizedStandardCompare(right.id)
-        }
-        return sortsAscending ? resolved == .orderedAscending : resolved == .orderedDescending
-    }
-
-    /// Compares optional dates with missing metadata placed before known dates.
-    /// - Parameters:
-    ///   - left: First optional date.
-    ///   - right: Second optional date.
-    /// - Returns: Standard three-way comparison result.
-    private func compare(_ left: Date?, _ right: Date?) -> ComparisonResult {
-        compare(left?.timeIntervalSince1970 ?? 0, right?.timeIntervalSince1970 ?? 0)
-    }
-
-    /// Compares two comparable metadata values without converting to strings.
-    /// - Parameters:
-    ///   - left: First value.
-    ///   - right: Second value.
-    /// - Returns: Standard three-way comparison result.
-    private func compare<T: Comparable>(_ left: T, _ right: T) -> ComparisonResult {
-        if left < right { return .orderedAscending }
-        if left > right { return .orderedDescending }
-        return .orderedSame
     }
 
     /// Builds nested sidebar nodes from the scanner's flat directory list.

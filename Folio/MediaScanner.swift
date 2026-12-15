@@ -87,10 +87,10 @@ actor MediaScanner {
                     rootID: root.id,
                     url: url,
                     kind: kind,
-                    fileSize: Int64(values.fileSize ?? 0),
+                    fileSize: values.fileSize.map { Int64($0) },
                     pixelWidth: dimensions?.width,
                     pixelHeight: dimensions?.height,
-                    duration: duration,
+                    duration: duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
                     createdAt: values.creationDate,
                     modifiedAt: values.contentModificationDate
                 ))
