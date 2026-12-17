@@ -4,6 +4,18 @@ import Foundation
 enum MediaKind: String {
     case image
     case video
+    case audio
+
+    /// Audio and video share single-click playback and a wrapping, same-kind gallery.
+    var usesPlayer: Bool { self == .audio || self == .video }
+
+    var openTitle: String {
+        switch self {
+        case .image: return "Open Image"
+        case .video: return "Play Video"
+        case .audio: return "Play Audio"
+        }
+    }
 
     private static let imageExtensions: Set<String> = [
         "jpg", "jpeg", "png", "gif", "webp", "svg", "heic", "tiff", "tif", "bmp", "avif", "apng"
@@ -12,6 +24,10 @@ enum MediaKind: String {
         "mp4", "mov", "m4v", "qt", "mpg", "mpeg", "m2v", "3gp", "3g2", "avi",
         "mkv", "webm", "mts", "m2ts", "wmv", "flv"
     ]
+    private static let audioExtensions: Set<String> = [
+        "mp3", "m4a", "m4b", "m4r", "aac", "wav", "wave", "aiff", "aif", "aifc",
+        "flac", "caf", "au", "snd", "amr", "ac3", "eac3", "ogg", "oga", "opus", "wma"
+    ]
 
     /// Classifies a file without decoding it, including movies that may need an external codec.
     /// - Parameter url: Local file being indexed or imported. Unknown extensions return nil.
@@ -19,6 +35,7 @@ enum MediaKind: String {
         let ext = url.pathExtension.lowercased()
         if Self.imageExtensions.contains(ext) { self = .image }
         else if Self.videoExtensions.contains(ext) { self = .video }
+        else if Self.audioExtensions.contains(ext) { self = .audio }
         else { return nil }
     }
 }
@@ -43,7 +60,7 @@ struct FolderDirectory: Identifiable, Hashable {
     var name: String { url.lastPathComponent }
 }
 
-/// Keeps stable paths and container metadata for a photo or movie without retaining decoded frames.
+/// Keeps stable paths and media metadata without retaining decoded frames or audio samples.
 struct MediaAsset: Identifiable, Hashable {
     let id: String
     let parentPath: String
@@ -67,6 +84,9 @@ struct MediaAsset: Identifiable, Hashable {
     }
     var durationLabel: String? {
         guard let duration, duration.isFinite, duration > 0 else { return nil }
+        if kind == .audio, duration < 10 {
+            return duration < 0.1 ? "<0.1s" : duration.formatted(.number.precision(.fractionLength(1))) + "s"
+        }
         return Duration.seconds(duration.rounded(.up)).formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond))
     }
     var dimensionsLabel: String {

@@ -93,7 +93,7 @@ private struct MediaTile: View {
         case .dateModified: return asset.modifiedLabel
         case .dateCreated: return asset.createdLabel
         case .fileSize: return asset.fileSizeLabel
-        case .dimensions: return asset.dimensionsLabel
+        case .dimensions: return asset.kind == .audio ? nil : asset.dimensionsLabel
         case .duration, .name, .folder, .fileType: return nil
         }
     }
@@ -104,7 +104,8 @@ struct ListBrowserView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
 
     var body: some View {
-        let showsDuration = workspace.videoCount > 0 && workspace.mediaFilter != .image
+        let showsDuration = workspace.mediaFilter != .image && (workspace.videoCount > 0 || workspace.audioCount > 0)
+        let showsDimensions = workspace.mediaFilter != .audio
         ScrollView([.vertical, .horizontal]) {
             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                 Section {
@@ -121,7 +122,9 @@ struct ListBrowserView: View {
                             if showsDuration {
                                 Text(asset.durationLabel ?? "—").monospacedDigit().frame(width: 85, alignment: .leading)
                             }
-                            Text(asset.dimensionsLabel).frame(width: 120, alignment: .leading)
+                            if showsDimensions {
+                                Text(asset.dimensionsLabel).frame(width: 120, alignment: .leading)
+                            }
                             Text(asset.fileType).frame(width: 80, alignment: .leading)
                         }
                         .font(.callout)
@@ -140,7 +143,9 @@ struct ListBrowserView: View {
                         if showsDuration {
                             SortHeader("Duration", field: .duration, width: 85)
                         }
-                        SortHeader("Dimensions", field: .dimensions, width: 120)
+                        if showsDimensions {
+                            SortHeader("Dimensions", field: .dimensions, width: 120)
+                        }
                         SortHeader("Type", field: .fileType, width: 80)
                     }
                     .padding(.horizontal, 10)
@@ -281,15 +286,17 @@ private struct MediaPreviewColumn: View {
                 if let duration = asset.durationLabel {
                     LabeledContent("Duration", value: duration)
                 }
-                LabeledContent("Dimensions", value: asset.dimensionsLabel)
+                if asset.kind != .audio {
+                    LabeledContent("Dimensions", value: asset.dimensionsLabel)
+                }
                 LabeledContent("File Size", value: asset.fileSizeLabel)
                 LabeledContent("Type", value: asset.fileType)
                 LabeledContent("Created", value: asset.createdLabel)
                 LabeledContent("Modified", value: asset.modifiedLabel)
-                Button(asset.kind == .video ? "Play Video" : "Open Image") { workspace.open(asset) }
+                Button(asset.kind.openTitle) { workspace.open(asset) }
                 Spacer()
             } else {
-                ContentUnavailableView("Select a File", systemImage: "photo.on.rectangle.angled", description: Text("Choose an image or video to see its details."))
+                ContentUnavailableView("Select a File", systemImage: "photo.on.rectangle.angled", description: Text("Choose a file to see its details."))
             }
         }
         .padding(20)
@@ -298,7 +305,7 @@ private struct MediaPreviewColumn: View {
     }
 }
 
-/// Requests Quick Look thumbnails without loading full-size pixels into gallery cells.
+/// Renders audio clips as waveforms and uses Quick Look for image and video thumbnails.
 struct MediaThumbnail: View {
     let asset: MediaAsset
     let size: Double
@@ -306,7 +313,9 @@ struct MediaThumbnail: View {
 
     var body: some View {
         Group {
-            if let image {
+            if asset.kind == .audio {
+                AudioTileArtwork(asset: asset, size: size)
+            } else if let image {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
@@ -318,7 +327,7 @@ struct MediaThumbnail: View {
         }
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
-            if asset.kind == .video {
+            if asset.kind.usesPlayer && (asset.kind != .audio || size >= 56) {
                 HStack(spacing: 4) {
                     Image(systemName: "play.fill")
                     if size >= 80, let duration = asset.durationLabel {
@@ -334,6 +343,7 @@ struct MediaThumbnail: View {
             }
         }
         .task(id: "\(asset.id)|\(asset.modifiedAt?.timeIntervalSince1970 ?? 0)|\(size)") {
+            guard asset.kind != .audio else { return }
             let thumbnail = await ThumbnailService.shared.thumbnail(for: asset, pointSize: size)
             guard !Task.isCancelled else { return }
             image = thumbnail
@@ -368,12 +378,12 @@ private struct MediaInteraction: ViewModifier {
     @EnvironmentObject private var workspace: WorkspaceModel
     let asset: MediaAsset
 
-    /// Plays a video on a plain click, keeping image double-clicks and macOS range selection intact.
+    /// Plays a clip on a plain click, keeping image double-clicks and macOS range selection intact.
     /// - Parameter content: A grid tile, table row or column row for the indexed file.
     /// - Returns: The row with consistent pointer, drag, context menu and accessibility actions.
     func body(content: Content) -> some View {
         Group {
-            if asset.kind == .video {
+            if asset.kind.usesPlayer {
                 content.contentShape(Rectangle()).onTapGesture(perform: activate)
             } else {
                 content.contentShape(Rectangle())
@@ -390,7 +400,7 @@ private struct MediaInteraction: ViewModifier {
     /// Treats Command and Shift as selection gestures, avoiding accidental playback during file operations.
     private func activate() {
         let flags = NSEvent.modifierFlags
-        if asset.kind == .video && flags.intersection([.command, .shift]).isEmpty {
+        if asset.kind.usesPlayer && flags.intersection([.command, .shift]).isEmpty {
             workspace.open(asset)
         } else {
             workspace.select(asset, extends: flags.contains(.command), ranges: flags.contains(.shift))
@@ -405,7 +415,7 @@ struct MediaContextMenu: View {
     let asset: MediaAsset
 
     var body: some View {
-        Button("Open") { workspace.open(asset) }
+        Button(asset.kind.openTitle) { workspace.open(asset) }
         Button("Quick Look") { prepareSelection(); workspace.quickLookSelected() }
         Menu("Open With") {
             ForEach(workspace.applications(for: asset).prefix(12), id: \.path) { application in

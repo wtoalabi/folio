@@ -64,9 +64,10 @@ final class WorkspaceModel: ObservableObject {
     var selectedCount: Int { selectedAssetIDs.count }
     var videoCount: Int { matchesByKind[.video]?.count ?? 0 }
     var imageCount: Int { matchesByKind[.image]?.count ?? 0 }
+    var audioCount: Int { matchesByKind[.audio]?.count ?? 0 }
 
     /// Remembers explicit filter choices per folder so a video project can reopen on Videos
-    /// while other folders keep showing all of their images and movies.
+    /// while other folders keep showing all of their media.
     var mediaFilter: MediaKind? {
         get {
             guard let path = selectedFolderPath, let saved = folderFilters[path] else { return nil }
@@ -80,8 +81,8 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    /// Keeps keyboard navigation and the filmstrip in the same order, skipping stills
-    /// during a movie session even when the browser shows all types together.
+    /// Keeps keyboard navigation and the filmstrip in the same order, restricting playback
+    /// to the open file's kind even when the browser shows all types together.
     var galleryAssets: [MediaAsset] {
         guard let kind = viewingAsset?.kind else { return [] }
         return matchesByKind[kind] ?? []
@@ -91,7 +92,7 @@ final class WorkspaceModel: ObservableObject {
         if folders.isEmpty { return "Add a folder to begin" }
         if isScanning { return "Scanning media…" }
         let count = visibleAssets.count
-        let noun = mediaFilter?.rawValue ?? "item"
+        let noun = mediaFilter == .audio ? "audio file" : mediaFilter?.rawValue ?? "item"
         return "\(count) \(noun)\(count == 1 ? "" : "s") • \(selectedCount) selected"
     }
 
@@ -125,8 +126,8 @@ final class WorkspaceModel: ObservableObject {
         isScanning = true
         let roots = folders.filter(\.permissionAvailable)
         let focused = selectedFolderPath
-        let task = Task { [scanner] in
-            await scanner.scan(roots: roots, recursively: recursive, focusedPath: focused)
+        let task = Task { [scanner, assets] in
+            await scanner.scan(roots: roots, recursively: recursive, focusedPath: focused, previousAssets: assets)
         }
         scanTask = task
         let result = await task.value
@@ -165,7 +166,7 @@ final class WorkspaceModel: ObservableObject {
     func promptToAddFolders() async {
         let panel = NSOpenPanel()
         panel.title = "Add Folders to Folio"
-        panel.message = "Choose folders with images or videos to keep in your workspace."
+        panel.message = "Choose folders with images, videos or audio to keep in your workspace."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
@@ -319,14 +320,14 @@ final class WorkspaceModel: ObservableObject {
         viewerZoom = max(viewerZoom / 1.25, 0.1)
     }
 
-    /// Steps through the active filmstrip without changing folders. Video navigation
-    /// wraps at either end so the first clip can also be followed with the left arrow.
+    /// Steps through the active filmstrip without changing folders. Audio and video
+    /// wrap at either end so the first clip can also be followed with the left arrow.
     /// - Parameter offset: Minus one for previous or plus one for next.
     func stepGallery(by offset: Int) {
         guard let current = viewingAsset, let sequence = matchesByKind[current.kind],
               sequence.count > 1, let index = sequence.firstIndex(where: { $0.id == current.id }) else { return }
         var next = index + offset
-        if current.kind == .video {
+        if current.kind.usesPlayer {
             next = (next + sequence.count) % sequence.count
         }
         guard sequence.indices.contains(next) else { return }

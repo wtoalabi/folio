@@ -150,7 +150,7 @@ struct ContentView: View {
             ContentUnavailableView {
                 Label("No Folders Yet", systemImage: "photo.on.rectangle.angled")
             } description: {
-                Text("Add a folder of images or videos to start browsing in Folio.")
+                Text("Add a folder of images, videos or audio to start browsing in Folio.")
             } actions: {
                 Button("Add Folder…") { Task { await workspace.promptToAddFolders() } }
             }
@@ -167,12 +167,12 @@ struct ContentView: View {
                         includeSubfolders
                     }
                     VStack(alignment: .leading, spacing: 8) {
+                        mediaFilter
                         HStack {
-                            mediaFilter
+                            MediaSortControls()
                             Spacer()
                             includeSubfolders
                         }
-                        MediaSortControls()
                     }
                 }
                 .padding(.horizontal, 16)
@@ -201,6 +201,7 @@ struct ContentView: View {
             Text("All").tag(MediaKind?.none)
             Text("Videos (\(workspace.videoCount))").tag(MediaKind?.some(.video))
             Text("Images (\(workspace.imageCount))").tag(MediaKind?.some(.image))
+            Text("Audio (\(workspace.audioCount))").tag(MediaKind?.some(.audio))
         }
         .labelsHidden()
         .pickerStyle(.segmented)

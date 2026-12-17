@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// Plays movies or displays images in a single, keyboard-navigable gallery.
+/// Plays audio and video or displays images in a single, keyboard-navigable gallery.
 struct MediaViewerView: View {
     @EnvironmentObject private var workspace: WorkspaceModel
     @State private var loadedImage: NSImage?
@@ -13,6 +13,7 @@ struct MediaViewerView: View {
     var body: some View {
         let sequence = workspace.galleryAssets
         let current = workspace.viewingAsset
+        let itemName = current?.kind == .audio ? "Track" : current?.kind == .video ? "Video" : "Image"
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button(action: returnToFolderBrowser) {
@@ -23,10 +24,10 @@ struct MediaViewerView: View {
                 .help("Return to Folders")
                 Divider().frame(height: 20)
                 Button { workspace.stepGallery(by: -1) } label: { Image(systemName: "chevron.left") }
-                    .help(current?.kind == .video ? "Previous Video (←)" : "Previous Image (←)")
+                    .help("Previous \(itemName) (←)")
                     .disabled(sequence.count < 2)
                 Button { workspace.stepGallery(by: 1) } label: { Image(systemName: "chevron.right") }
-                    .help(current?.kind == .video ? "Next Video (→)" : "Next Image (→)")
+                    .help("Next \(itemName) (→)")
                     .disabled(sequence.count < 2)
                 if current?.kind == .image {
                     Divider().frame(height: 20)
@@ -54,12 +55,14 @@ struct MediaViewerView: View {
             Divider()
             if let asset = current {
                 Group {
-                    if asset.kind == .video {
-                        GalleryVideoPlayer(
-                            url: asset.url,
+                    if asset.kind.usesPlayer {
+                        GalleryPlayer(
+                            asset: asset,
+                            canStep: sequence.count > 1,
                             step: workspace.stepGallery(by:),
                             close: returnToFolderBrowser
                         )
+                        .id(asset.kind)
                     } else if loadingFailed {
                         ContentUnavailableView("Could Not Open Image", systemImage: "exclamationmark.triangle", description: Text("The file may be corrupt or its format is unavailable on this Mac."))
                     } else if usesWebKit(asset) {
@@ -92,7 +95,7 @@ struct MediaViewerView: View {
                 Divider()
                 HStack(spacing: 16) {
                     if let duration = asset.durationLabel { Text(duration).monospacedDigit() }
-                    Text(asset.dimensionsLabel)
+                    if asset.kind != .audio { Text(asset.dimensionsLabel) }
                     Text(asset.fileSizeLabel)
                     Text(asset.fileType)
                     if workspace.mediaSort.field == .dateCreated {

@@ -21,12 +21,17 @@ actor MediaScanner {
     ///   - roots: Security-scoped folders currently open by Folio.
     ///   - recursively: Whether to index assets under every nested directory.
     ///   - focusedPath: Nested directory additionally indexed when recursive scanning is off.
+    ///   - previousAssets: Last completed index, used to reuse durations of unchanged clips.
     /// - Returns: Metadata, directory paths, and roots that became unreadable.
     func scan(
         roots: [WorkspaceFolder],
         recursively: Bool,
-        focusedPath: String?
+        focusedPath: String?,
+        previousAssets: [MediaAsset]
     ) async -> MediaScanResult {
+        let previousClips = Dictionary(uniqueKeysWithValues: previousAssets.lazy
+            .filter { $0.kind.usesPlayer && $0.duration != nil }
+            .map { ($0.id, $0) })
         var assets: [MediaAsset] = []
         var directories: [FolderDirectory] = []
         var unreadable: [String] = []
@@ -72,13 +77,21 @@ actor MediaScanner {
                 guard recursively || parent == root.path || parent == focusedPath else { continue }
                 let path = url.standardizedFileURL.path
                 guard seenAssets.insert(path).inserted else { continue }
+                let size = values.fileSize.map { Int64($0) }
                 let dimensions: (width: Int, height: Int)?
                 let duration: TimeInterval?
-                switch kind {
-                case .image:
+                if kind == .image {
                     dimensions = Self.dimensions(for: url)
                     duration = nil
-                case .video:
+                } else if let previous = previousClips[path], let size, previous.fileSize == size,
+                          let modified = values.contentModificationDate, previous.modifiedAt == modified {
+                    // An edit to one file should not reopen every recording in a large folder.
+                    dimensions = previous.pixelWidth.flatMap { width in previous.pixelHeight.map { (width, $0) } }
+                    duration = previous.duration
+                } else if kind == .audio {
+                    dimensions = nil
+                    duration = try? await AVURLAsset(url: url).load(.duration).seconds
+                } else {
                     (dimensions, duration) = await Self.videoMetadata(for: url)
                 }
                 assets.append(MediaAsset(
@@ -87,7 +100,7 @@ actor MediaScanner {
                     rootID: root.id,
                     url: url,
                     kind: kind,
-                    fileSize: values.fileSize.map { Int64($0) },
+                    fileSize: size,
                     pixelWidth: dimensions?.width,
                     pixelHeight: dimensions?.height,
                     duration: duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
